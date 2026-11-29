@@ -1,0 +1,19 @@
+{
+  "name": "Life RPG",
+  "short_name": "Life RPG",
+  "description": "A local-first life RPG: character sheet, quests and skill trees for real life.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0b0d",
+  "theme_color": "#0a0b0d",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
