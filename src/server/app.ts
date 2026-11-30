@@ -17,6 +17,8 @@ import {
   uncompleteQuest,
 } from '../db/store.ts';
 import { buildAppState } from './state.ts';
+import { buildSeasonReview } from './review.ts';
+import { exportTree, importTree, resetNodeOverride, updateNodeOverride } from './trees.ts';
 
 const INTENSITIES: ReadonlySet<string> = new Set(['recovery', 'light', 'normal', 'hard', 'max']);
 const SOURCES: ReadonlySet<string> = new Set([
@@ -38,7 +40,7 @@ export function createApp(db: DatabaseSync): Hono {
     await next();
     c.header('Access-Control-Allow-Origin', '*');
     c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
-    c.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
   });
 
   app.options('/api/*', (c) => c.body(null, 204));
@@ -211,6 +213,75 @@ export function createApp(db: DatabaseSync): Hono {
   app.get('/api/export', (c) => {
     c.header('Content-Disposition', `attachment; filename="life-rpg-${todayKey()}.json"`);
     return c.json(exportAll(db));
+  });
+
+  app.get('/api/trees/:treeId/export', (c) => {
+    try {
+      const payload = exportTree(db, c.req.param('treeId'));
+      c.header('Content-Disposition', `attachment; filename="tree-${payload.tree.id}-${todayKey()}.json"`);
+      return c.json(payload);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Unknown tree' }, 404);
+    }
+  });
+
+  app.post('/api/trees/:treeId/import', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    try {
+      const result = importTree(db, c.req.param('treeId'), body);
+      return c.json({ ...result, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Import failed' }, 400);
+    }
+  });
+
+  app.patch('/api/trees/:treeId/nodes/:nodeId', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    try {
+      updateNodeOverride(db, c.req.param('treeId'), c.req.param('nodeId'), body);
+      return c.json({ saved: true, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Invalid node patch' }, 400);
+    }
+  });
+
+  app.delete('/api/trees/:treeId/nodes/:nodeId/override', (c) => {
+    try {
+      const removed = resetNodeOverride(db, c.req.param('treeId'), c.req.param('nodeId'));
+      return c.json({ removed, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Unknown node' }, 400);
+    }
+  });
+
+  app.get('/api/review', (c) => {
+    try {
+      return c.json(buildSeasonReview(db, c.req.query('season')));
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Unknown season' }, 404);
+    }
+  });
+
+  app.put('/api/review/note', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    const seasonId = typeof body.seasonId === 'string' ? body.seasonId : 's1';
+    const note = typeof body.note === 'string' ? body.note : '';
+    if (note.length > 5000) return c.json({ error: 'Note is too long (max 5000 characters)' }, 400);
+
+    try {
+      buildSeasonReview(db, seasonId);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Unknown season' }, 404);
+    }
+
+    setSetting(db, `season_note:${seasonId}`, note);
+    return c.json({ saved: true, note });
   });
 
   if (process.env.NODE_ENV === 'production') {

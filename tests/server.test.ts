@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server/app.ts';
 import { openStore } from '../src/db/store.ts';
-import type { AppState } from '../src/shared/api.ts';
+import type { AppState, SeasonReview } from '../src/shared/api.ts';
 
 function freshApp() {
   const db = openStore(':memory:');
@@ -30,8 +30,11 @@ test('GET /api/state returns a seeded character', async () => {
 
     assert.equal(state.character.level, 1);
     assert.equal(state.character.totalXp, 0);
-    assert.equal(state.tree.nodes.length, 29);
-    assert.equal(state.tree.summary.available, 5);
+    assert.equal(state.trees.length, 4);
+    const combat = state.trees.find((tree) => tree.id === 'combat');
+    assert.ok(combat);
+    assert.equal(combat.nodes.length, 29);
+    assert.equal(combat.summary.available, 5);
     assert.ok(state.quests.keystone);
     assert.equal(state.quests.extras.length, 2);
     assert.equal(state.activities.length, 0);
@@ -60,7 +63,8 @@ test('activity lifecycle updates XP and the day view', async () => {
     assert.ok(created.state.character.totalXp > 0);
     assert.equal(created.state.activities.length, 1);
     assert.equal(created.state.activities[0]?.note, 'smoke test');
-    assert.equal(created.state.tree.nodes.find((node) => node.id === 'combat.base.stance')?.value, 1);
+    const combat = created.state.trees.find((tree) => tree.id === 'combat');
+    assert.equal(combat?.nodes.find((node) => node.id === 'combat.base.stance')?.value, 1);
 
     const afterReload = await getState(app);
     assert.equal(afterReload.character.totalXp, created.state.character.totalXp);
@@ -171,6 +175,179 @@ test('event ingestion is idempotent and parks unknown types in the inbox', async
 
     const state = await getState(app);
     assert.equal(state.activities.length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('tree node edits persist, show as customized and can be reset', async () => {
+  const { db, app } = freshApp();
+  try {
+    const before = await getState(app);
+    const combat = before.trees.find((tree) => tree.id === 'combat');
+    const node = combat?.nodes.find((candidate) => candidate.id === 'combat.base.stance');
+    assert.ok(combat && node);
+    assert.equal(node.customized, false);
+
+    const response = await app.request('/api/trees/combat/nodes/combat.base.stance', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target: 12, xpReward: 77 }),
+    });
+    assert.equal(response.status, 200);
+
+    const edited = (await response.json()) as { saved: boolean; state: AppState };
+    assert.equal(edited.saved, true);
+    const editedNode = edited.state.trees
+      .find((tree) => tree.id === 'combat')
+      ?.nodes.find((candidate) => candidate.id === 'combat.base.stance');
+    assert.equal(editedNode?.target, 12);
+    assert.equal(editedNode?.xpReward, 77);
+    assert.equal(editedNode?.customized, true);
+
+    // A partial patch keeps the earlier fields instead of replacing the override.
+    const partial = await app.request('/api/trees/combat/nodes/combat.base.stance', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ title: 'Stance fundamentals' }),
+    });
+    assert.equal(partial.status, 200);
+    const partialBody = (await partial.json()) as { state: AppState };
+    const partialNode = partialBody.state.trees
+      .find((tree) => tree.id === 'combat')
+      ?.nodes.find((candidate) => candidate.id === 'combat.base.stance');
+    assert.equal(partialNode?.title, 'Stance fundamentals');
+    assert.equal(partialNode?.target, 12);
+    assert.equal(partialNode?.xpReward, 77);
+
+    const reloaded = await getState(app);
+    assert.equal(
+      reloaded.trees
+        .find((tree) => tree.id === 'combat')
+        ?.nodes.find((candidate) => candidate.id === 'combat.base.stance')?.target,
+      12,
+    );
+
+    const reset = await app.request('/api/trees/combat/nodes/combat.base.stance/override', {
+      method: 'DELETE',
+    });
+    assert.equal(reset.status, 200);
+    const resetBody = (await reset.json()) as { removed: boolean; state: AppState };
+    assert.equal(resetBody.removed, true);
+    const resetNode = resetBody.state.trees
+      .find((tree) => tree.id === 'combat')
+      ?.nodes.find((candidate) => candidate.id === 'combat.base.stance');
+    assert.equal(resetNode?.target, node.target);
+    assert.equal(resetNode?.customized, false);
+  } finally {
+    db.close();
+  }
+});
+
+test('invalid node edits are rejected', async () => {
+  const { db, app } = freshApp();
+  try {
+    const unknownField = await app.request('/api/trees/combat/nodes/combat.base.stance', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ colour: 'red' }),
+    });
+    assert.equal(unknownField.status, 400);
+
+    const badTarget = await app.request('/api/trees/combat/nodes/combat.base.stance', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target: -5 }),
+    });
+    assert.equal(badTarget.status, 400);
+
+    const unknownNode = await app.request('/api/trees/combat/nodes/combat.nope', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target: 5 }),
+    });
+    assert.equal(unknownNode.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test('tree export reflects edits and import applies known nodes only', async () => {
+  const { db, app } = freshApp();
+  try {
+    const before = await getState(app);
+    const combat = before.trees.find((tree) => tree.id === 'combat');
+    const stance = combat?.nodes.find((node) => node.id === 'combat.base.stance');
+    assert.ok(stance);
+
+    const empty = await app.request('/api/trees/combat/export');
+    assert.equal(empty.status, 200);
+    const exported = (await empty.json()) as {
+      format: string;
+      tree: { id: string };
+      nodes: Array<{ id: string; target: number }>;
+      edges: unknown[];
+    };
+    assert.equal(exported.format, 'life-rpg-tree');
+    assert.equal(exported.tree.id, 'combat');
+    assert.equal(exported.nodes.length, 29);
+    assert.ok(exported.edges.length > 0);
+
+    const imported = await post(app, '/api/trees/combat/import', {
+      nodes: [
+        { id: 'combat.base.stance', target: 9, xpReward: 33 },
+        { id: 'combat.base.footwork', target: stance.target },
+        { id: 'combat.unknown.node', target: 1 },
+      ],
+    });
+    assert.equal(imported.status, 200);
+    const importedBody = (await imported.json()) as {
+      updated: number;
+      reset: number;
+      skipped: number;
+      state: AppState;
+    };
+    assert.equal(importedBody.updated, 1);
+    assert.equal(importedBody.skipped, 1);
+
+    const editedNode = importedBody.state.trees
+      .find((tree) => tree.id === 'combat')
+      ?.nodes.find((node) => node.id === 'combat.base.stance');
+    assert.equal(editedNode?.target, 9);
+    assert.equal(editedNode?.xpReward, 33);
+
+    const after = await app.request('/api/trees/combat/export');
+    const exportedAfter = (await after.json()) as { nodes: Array<{ id: string; target: number }> };
+    assert.equal(exportedAfter.nodes.find((node) => node.id === 'combat.base.stance')?.target, 9);
+  } finally {
+    db.close();
+  }
+});
+
+test('season review aggregates the current season and stores a reflection note', async () => {
+  const { db, app } = freshApp();
+  try {
+    const state = await getState(app);
+    const response = await app.request('/api/review');
+    assert.equal(response.status, 200);
+    const review = (await response.json()) as SeasonReview;
+
+    assert.equal(review.season.id, state.season.id);
+    assert.equal(review.totalXp, 0);
+    assert.equal(review.trees.length, 4);
+    assert.equal(review.attributes.length, 6);
+    assert.equal(review.domains.length, 0);
+    assert.equal(review.note, '');
+
+    const saved = await app.request('/api/review/note', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ seasonId: review.season.id, note: 'Protect the morning block.' }),
+    });
+    assert.equal(saved.status, 200);
+
+    const after = (await (await app.request('/api/review')).json()) as SeasonReview;
+    assert.equal(after.note, 'Protect the morning block.');
   } finally {
     db.close();
   }

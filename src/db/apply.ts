@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ATTRIBUTES, CURRENT_SEASON, DOMAINS, DOMAIN_ATTRIBUTES } from '../data/domains.ts';
-import { COMBAT_EDGES, COMBAT_NODES, COMBAT_TREE } from '../data/trees/combat.ts';
+import { TREES } from '../data/trees/index.ts';
 import { QUEST_TEMPLATES } from '../data/quests.ts';
 
 const SCHEMA_PATH = fileURLToPath(new URL('./schema.sql', import.meta.url));
@@ -87,33 +87,29 @@ export function seedReferenceData(db: DatabaseSync): void {
       insertFocus.run(CURRENT_SEASON.id, domainId, 'focus');
     }
 
-    insertTree.run(
-      COMBAT_TREE.id,
-      COMBAT_TREE.domainId,
-      COMBAT_TREE.name,
-      COMBAT_TREE.description,
-      COMBAT_TREE.version,
-    );
-    for (const node of COMBAT_NODES) {
-      insertNode.run(
-        node.id,
-        node.treeId,
-        node.title,
-        node.description ?? null,
-        node.tier,
-        node.kind,
-        node.unit,
-        node.target,
-        node.xpReward,
-        node.evidence,
-        node.unlockRule ? JSON.stringify(node.unlockRule) : null,
-        node.posX,
-        node.posY,
-        node.tags ? JSON.stringify(node.tags) : null,
-      );
-    }
-    for (const edge of COMBAT_EDGES) {
-      insertEdge.run(edge.fromNode, edge.toNode, edge.kind);
+    for (const { tree, nodes, edges } of TREES) {
+      insertTree.run(tree.id, tree.domainId, tree.name, tree.description, tree.version);
+      for (const node of nodes) {
+        insertNode.run(
+          node.id,
+          node.treeId,
+          node.title,
+          node.description ?? null,
+          node.tier,
+          node.kind,
+          node.unit,
+          node.target,
+          node.xpReward,
+          node.evidence,
+          node.unlockRule ? JSON.stringify(node.unlockRule) : null,
+          node.posX,
+          node.posY,
+          node.tags ? JSON.stringify(node.tags) : null,
+        );
+      }
+      for (const edge of edges) {
+        insertEdge.run(edge.fromNode, edge.toNode, edge.kind);
+      }
     }
 
     for (const quest of QUEST_TEMPLATES) {

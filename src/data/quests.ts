@@ -55,22 +55,30 @@ export const QUEST_TEMPLATES: QuestTemplate[] = [
   quest({ id: 'mma.mobility_15', domain: 'mma', title: 'Mobility & recovery 15 min', time: 15, xp: 15, detail: 'Hips, shoulders, neck. Log it as recovery intensity.' }),
 
   // ── Cyber: daily ───────────────────────────────────────────────
-  quest({ id: 'cyber.portswigger_30', domain: 'cyber', title: 'PortSwigger lab 30 min', time: 30, xp: 45, difficulty: 2 }),
-  quest({ id: 'cyber.pwn_college_30', domain: 'cyber', title: 'pwn.college 30 min', time: 30, xp: 45, difficulty: 2 }),
-  quest({ id: 'cyber.htb_recon_45', domain: 'cyber', title: 'HTB box: recon 45 min', time: 45, xp: 60, difficulty: 2 }),
-  quest({ id: 'cyber.writeup_summary', domain: 'cyber', title: 'Read a writeup and summarize it', time: 20, xp: 30 }),
-  quest({ id: 'cyber.burp_practice', domain: 'cyber', title: 'Burp practice 20 min', time: 20, xp: 30 }),
-  quest({ id: 'cyber.notes_review', domain: 'cyber', title: 'Review and clean up your notes (15 min)', time: 15, xp: 20 }),
+  quest({ id: 'cyber.portswigger_30', domain: 'cyber', title: 'PortSwigger lab 30 min', time: 30, xp: 45, difficulty: 2, node: 'cyber.base.http' }),
+  quest({ id: 'cyber.pwn_college_30', domain: 'cyber', title: 'pwn.college 30 min', time: 30, xp: 45, difficulty: 2, node: 'cyber.base.linux_shell' }),
+  quest({ id: 'cyber.htb_recon_45', domain: 'cyber', title: 'HTB box: recon 45 min', time: 45, xp: 60, difficulty: 2, node: 'cyber.web.recon' }),
+  quest({ id: 'cyber.writeup_summary', domain: 'cyber', title: 'Read a writeup and summarize it', time: 20, xp: 30, node: 'cyber.base.notes' }),
+  quest({ id: 'cyber.burp_practice', domain: 'cyber', title: 'Burp practice 20 min', time: 20, xp: 30, node: 'cyber.base.burp' }),
+  quest({ id: 'cyber.notes_review', domain: 'cyber', title: 'Review and clean up your notes (15 min)', time: 15, xp: 20, node: 'cyber.base.notes' }),
+  quest({ id: 'cyber.linux_cli_25', domain: 'cyber', title: 'Linux CLI practice 25 min', time: 25, xp: 30, node: 'cyber.base.linux_shell' }),
+  quest({ id: 'cyber.recon_30', domain: 'cyber', title: 'Content discovery on a lab 30 min', time: 30, xp: 40, node: 'cyber.web.recon' }),
+  quest({ id: 'cyber.lab_writeup', domain: 'cyber', title: 'Write up one lab finding', time: 20, xp: 30, node: 'cyber.methodology' }),
 
   // ── Programming: daily ─────────────────────────────────────────
-  quest({ id: 'programming.commit', domain: 'programming', title: 'Ship one small commit', time: 20, xp: 25 }),
-  quest({ id: 'programming.refactor_30', domain: 'programming', title: 'Refactor for 30 min', time: 30, xp: 35 }),
-  quest({ id: 'programming.tests_30', domain: 'programming', title: 'Write tests for 30 min', time: 30, xp: 35 }),
+  quest({ id: 'programming.commit', domain: 'programming', title: 'Ship one small commit', time: 20, xp: 25, node: 'programming.craft.small_commits' }),
+  quest({ id: 'programming.refactor_30', domain: 'programming', title: 'Refactor for 30 min', time: 30, xp: 35, node: 'programming.craft.refactor' }),
+  quest({ id: 'programming.tests_30', domain: 'programming', title: 'Write tests for 30 min', time: 30, xp: 35, node: 'programming.base.tests' }),
+  quest({ id: 'programming.read_code_30', domain: 'programming', title: 'Read unfamiliar code for 30 min', time: 30, xp: 35, node: 'programming.base.read_code' }),
+  quest({ id: 'programming.sql_30', domain: 'programming', title: 'Practice SQL for 30 min', time: 30, xp: 35, node: 'programming.craft.sql' }),
 
   // ── Reading: daily ─────────────────────────────────────────────
-  quest({ id: 'reading.pages_20', domain: 'reading', title: 'Read 20 pages', time: 25, xp: 20 }),
-  quest({ id: 'reading.minutes_25', domain: 'reading', title: 'Read for 25 min', time: 25, xp: 20 }),
-  quest({ id: 'reading.takeaways', domain: 'reading', title: 'Write 3 takeaways from your reading', time: 10, xp: 15 }),
+  quest({ id: 'reading.pages_20', domain: 'reading', title: 'Read 20 pages', time: 25, xp: 20, node: 'reading.base.daily_pages' }),
+  quest({ id: 'reading.minutes_25', domain: 'reading', title: 'Read for 25 min', time: 25, xp: 20, node: 'reading.base.daily_pages' }),
+  quest({ id: 'reading.takeaways', domain: 'reading', title: 'Write 3 takeaways from your reading', time: 10, xp: 15, node: 'reading.base.notes' }),
+  quest({ id: 'reading.active_recall_15', domain: 'reading', title: 'Read, then recall without the book (15 min)', time: 15, xp: 20, node: 'reading.base.active_recall' }),
+  quest({ id: 'reading.deep_read_45', domain: 'reading', title: 'Deep read for 45 min, no phone', time: 45, xp: 40, difficulty: 2, node: 'reading.craft.deep_read' }),
+  quest({ id: 'reading.summary', domain: 'reading', title: 'Write a 200-word summary', time: 20, xp: 30, node: 'reading.craft.summary' }),
 
   // ── Philosophy: daily ──────────────────────────────────────────
   quest({ id: 'philosophy.journal_10', domain: 'philosophy', title: 'Journal for 10 min', time: 10, xp: 15 }),

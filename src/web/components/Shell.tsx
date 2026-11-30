@@ -2,12 +2,13 @@ import type { ReactNode } from 'react';
 import type { AppState } from '../../shared/api.ts';
 import { formatDay, formatXp } from '../format.ts';
 
-export type Tab = 'today' | 'character' | 'tree';
+export type Tab = 'today' | 'character' | 'tree' | 'review';
 
 const TABS: Array<{ id: Tab; label: string; glyph: string }> = [
   { id: 'today', label: 'Today', glyph: '◆' },
   { id: 'character', label: 'Character', glyph: '◈' },
   { id: 'tree', label: 'Skill tree', glyph: '⬡' },
+  { id: 'review', label: 'Review', glyph: '✦' },
 ];
 
 interface ShellProps {

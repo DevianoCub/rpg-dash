@@ -1,4 +1,5 @@
 import type { NodeKind, NodeStatus, NodeUnit, SkillEdge, SkillNode, SkillTree, UnlockRule } from '../../core/types.ts';
+import { deriveEdges } from './edges.ts';
 
 const TREE_ID = 'combat';
 
@@ -408,40 +409,7 @@ export const COMBAT_NODES: SkillNode[] = [
   }),
 ];
 
-function collectEdges(rule: UnlockRule | undefined, toNode: string, kind: 'prereq' | 'soft', out: SkillEdge[]): void {
-  if (!rule) return;
-  if ('all' in rule) {
-    for (const child of rule.all) collectEdges(child, toNode, kind, out);
-    return;
-  }
-  if ('any' in rule) {
-    for (const child of rule.any) collectEdges(child, toNode, 'soft', out);
-    return;
-  }
-  if ('node' in rule) {
-    out.push({ fromNode: rule.node, toNode, kind });
-  }
-}
-
-function dedupeEdges(edges: readonly SkillEdge[]): SkillEdge[] {
-  const seen = new Map<string, SkillEdge>();
-  for (const edge of edges) {
-    const key = `${edge.fromNode}->${edge.toNode}`;
-    const existing = seen.get(key);
-    if (!existing || (existing.kind === 'soft' && edge.kind === 'prereq')) {
-      seen.set(key, edge);
-    }
-  }
-  return [...seen.values()];
-}
-
-export const COMBAT_EDGES: SkillEdge[] = dedupeEdges(
-  COMBAT_NODES.flatMap((node) => {
-    const edges: SkillEdge[] = [];
-    collectEdges(node.unlockRule, node.id, 'prereq', edges);
-    return edges;
-  }),
-);
+export const COMBAT_EDGES: SkillEdge[] = deriveEdges(COMBAT_NODES);
 
 export const COMBAT_NODE_MAP: ReadonlyMap<string, SkillNode> = new Map(
   COMBAT_NODES.map((node) => [node.id, node]),

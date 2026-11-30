@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppState, LogActivityInput } from '../shared/api.ts';
+import type { AppState, LogActivityInput, TreeNodePatch } from '../shared/api.ts';
 import { api } from './api.ts';
 import { Shell, type Tab } from './components/Shell.tsx';
 import { Today } from './pages/Today.tsx';
 import { Character } from './pages/Character.tsx';
-import { Tree } from './pages/Tree.tsx';
+import { Tree, type TreeSelection } from './pages/Tree.tsx';
+import { Review } from './pages/Review.tsx';
 
 type Prefill = { domainId: string; nodeIds: string[] };
 type Stateful = { state: AppState };
@@ -15,6 +16,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<Prefill | null>(null);
+  const [treeSelection, setTreeSelection] = useState<TreeSelection | null>(null);
 
   const load = useCallback(async (day?: string) => {
     setBusy(true);
@@ -32,20 +34,23 @@ export function App() {
     void load();
   }, [load]);
 
-  const run = useCallback(async (action: () => Promise<Stateful>) => {
+  const run = useCallback(async (action: () => Promise<Stateful>): Promise<boolean> => {
     setBusy(true);
     try {
       const result = await action();
       setState(result.state);
       setError(null);
+      return true;
     } catch (cause) {
       setError(errorMessage(cause));
+      return false;
     } finally {
       setBusy(false);
     }
   }, []);
 
   const clearPrefill = useCallback(() => setPrefill(null), []);
+  const clearTreeSelection = useCallback(() => setTreeSelection(null), []);
 
   const handleLog = useCallback(
     (input: LogActivityInput) => {
@@ -84,10 +89,40 @@ export function App() {
     void run(() => api.reroll(state.day));
   }, [run, state]);
 
-  const handleLogNode = useCallback((nodeId: string) => {
-    setPrefill({ domainId: 'mma', nodeIds: [nodeId] });
-    setTab('today');
+  const handleOpenTree = useCallback((treeId?: string, nodeId?: string) => {
+    setTreeSelection(treeId ? { treeId, nodeId } : null);
+    setTab('tree');
   }, []);
+
+  const handleLogNode = useCallback(
+    (treeId: string, nodeId: string) => {
+      const tree = state?.trees.find((candidate) => candidate.id === treeId);
+      setPrefill({ domainId: tree?.domainId ?? 'mma', nodeIds: [nodeId] });
+      setTreeSelection({ treeId, nodeId });
+      setTab('today');
+    },
+    [state],
+  );
+
+  const handleSaveNode = useCallback(
+    (treeId: string, nodeId: string, patch: TreeNodePatch) =>
+      run(() => api.editNode(treeId, nodeId, patch)),
+    [run],
+  );
+
+  const handleResetNode = useCallback(
+    (treeId: string, nodeId: string) => run(() => api.resetNode(treeId, nodeId)),
+    [run],
+  );
+
+  const handleImportTree = useCallback(
+    (treeId: string, payload: unknown) => run(() => api.importTree(treeId, payload)),
+    [run],
+  );
+
+  const handleRefresh = useCallback(() => {
+    if (state) void load(state.day);
+  }, [load, state]);
 
   if (!state) {
     return (
@@ -116,7 +151,7 @@ export function App() {
       busy={busy}
       error={error}
       onDismissError={() => setError(null)}
-      onRefresh={() => void load(state.day)}
+      onRefresh={handleRefresh}
     >
       {tab === 'today' && (
         <Today
@@ -128,14 +163,28 @@ export function App() {
           onComplete={handleComplete}
           onUncomplete={handleUncomplete}
           onReroll={handleReroll}
-          onOpenTree={() => setTab('tree')}
+          onOpenTree={handleOpenTree}
           busy={busy}
         />
       )}
 
       {tab === 'character' && <Character state={state} />}
 
-      {tab === 'tree' && <Tree state={state} onLogNode={handleLogNode} busy={busy} />}
+      {tab === 'tree' && (
+        <Tree
+          state={state}
+          selection={treeSelection}
+          onClearSelection={clearTreeSelection}
+          onLogNode={handleLogNode}
+          onSaveNode={handleSaveNode}
+          onResetNode={handleResetNode}
+          onImportTree={handleImportTree}
+          onError={setError}
+          busy={busy}
+        />
+      )}
+
+      {tab === 'review' && <Review season={state.season} />}
     </Shell>
   );
 }

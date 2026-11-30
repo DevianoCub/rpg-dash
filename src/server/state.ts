@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppState, QuestView, TreeNodeView } from '../shared/api.ts';
-import type { NodeStatus, QuestTemplate } from '../core/types.ts';
+import type { AppState, QuestView, TreeNodeView, TreeView } from '../shared/api.ts';
+import type { NodeStatus, QuestTemplate, SkillNode } from '../core/types.ts';
 import { ATTRIBUTES, CURRENT_SEASON, DOMAINS, DOMAIN_ATTRIBUTES, DOMAIN_MAP } from '../data/domains.ts';
-import { COMBAT_EDGES, COMBAT_NODES } from '../data/trees/combat.ts';
 import { QUEST_TEMPLATES, QUEST_TEMPLATE_MAP } from '../data/quests.ts';
+import { loadEffectiveTrees } from './trees.ts';
 import { buildWorldState } from '../core/world.ts';
+import type { WorldState } from '../core/world.ts';
 import { buildDailyQuests, daysBetween } from '../core/quests.ts';
 import { nextBestNodes } from '../core/progress.ts';
 import { balanceIndex, consistency, focusRatio, inputOutputRatio, regretFlags } from '../core/analytics.ts';
@@ -20,6 +21,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
   const activities = listActivities(db);
   const allCompletions = listAllQuestCompletions(db);
   const completionsToday = listQuestCompletions(db, day);
+  const effective = loadEffectiveTrees(db);
 
   const world = buildWorldState({
     activities,
@@ -27,7 +29,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
     domains: DOMAIN_MAP,
     season: CURRENT_SEASON,
     domainAttributes: DOMAIN_ATTRIBUTES,
-    nodes: COMBAT_NODES,
+    nodes: effective.nodes,
     today: day,
   });
 
@@ -119,32 +121,35 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
       };
     });
 
-  const nodes: TreeNodeView[] = COMBAT_NODES.map((node) => {
-    const progress = world.nodeProgress.get(node.id);
+  const trees: TreeView[] = effective.trees.map((entry) => {
+    const nodes = entry.nodes.map((node) => toNodeView(node, world, effective.customized));
     return {
-      id: node.id,
-      title: node.title,
-      description: node.description,
-      tier: node.tier,
-      kind: node.kind,
-      unit: node.unit,
-      target: node.target,
-      xpReward: node.xpReward,
-      evidence: node.evidence,
-      posX: node.posX,
-      posY: node.posY,
-      status: (progress?.status ?? 'locked') as NodeStatus,
-      value: progress?.value ?? 0,
-      unlockRule: node.unlockRule,
+      id: entry.tree.id,
+      domainId: entry.tree.domainId,
+      name: entry.tree.name,
+      description: entry.tree.description,
+      version: entry.tree.version,
+      nodes,
+      edges: entry.edges,
+      summary: {
+        mastered: nodes.filter((node) => node.status === 'mastered').length,
+        active: nodes.filter((node) => node.status === 'active').length,
+        available: nodes.filter((node) => node.status === 'available').length,
+        locked: nodes.filter((node) => node.status === 'locked').length,
+      },
     };
   });
 
-  const summary = {
-    mastered: nodes.filter((node) => node.status === 'mastered').length,
-    active: nodes.filter((node) => node.status === 'active').length,
-    available: nodes.filter((node) => node.status === 'available').length,
-    locked: nodes.filter((node) => node.status === 'locked').length,
-  };
+  const treeOfNode = new Map<string, { treeId: string; treeName: string; domainId: string }>();
+  for (const entry of effective.trees) {
+    for (const node of entry.nodes) {
+      treeOfNode.set(node.id, {
+        treeId: entry.tree.id,
+        treeName: entry.tree.name,
+        domainId: entry.tree.domainId,
+      });
+    }
+  }
 
   const days = dayRange(windowStart, day).map((cursor) => {
     const close = world.dayCloses.get(cursor);
@@ -181,11 +186,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
     },
     activities: dayActivities,
     days,
-    tree: {
-      nodes,
-      edges: COMBAT_EDGES,
-      summary,
-    },
+    trees,
     analytics: {
       focusRatio: focusRatio(windowMinutes, CURRENT_SEASON.focusDomains),
       balance: balanceIndex(windowMinutes),
@@ -201,12 +202,40 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
       })),
       windowDays: WINDOW_DAYS,
     },
-    nextUnlocks: nextBestNodes(COMBAT_NODES, world.nodeProgress, 3).map((node) => ({
-      id: node.id,
-      title: node.title,
-      tier: node.tier,
-      xpReward: node.xpReward,
-    })),
+    nextUnlocks: nextBestNodes(effective.nodes, world.nodeProgress, 3).map((node) => {
+      const tree = treeOfNode.get(node.id);
+      return {
+        id: node.id,
+        title: node.title,
+        tier: node.tier,
+        xpReward: node.xpReward,
+        treeId: tree?.treeId ?? '',
+        treeName: tree?.treeName ?? '',
+        domainId: tree?.domainId ?? '',
+      };
+    }),
+  };
+}
+
+function toNodeView(node: SkillNode, world: WorldState, customized: ReadonlySet<string>): TreeNodeView {
+  const progress = world.nodeProgress.get(node.id);
+  return {
+    id: node.id,
+    treeId: node.treeId,
+    title: node.title,
+    description: node.description,
+    tier: node.tier,
+    kind: node.kind,
+    unit: node.unit,
+    target: node.target,
+    xpReward: node.xpReward,
+    evidence: node.evidence,
+    posX: node.posX,
+    posY: node.posY,
+    status: (progress?.status ?? 'locked') as NodeStatus,
+    value: progress?.value ?? 0,
+    unlockRule: node.unlockRule,
+    customized: customized.has(node.id),
   };
 }
 

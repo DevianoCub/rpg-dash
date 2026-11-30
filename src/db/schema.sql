@@ -124,6 +124,17 @@ CREATE TABLE IF NOT EXISTS skill_edge (
   PRIMARY KEY (from_node, to_node)
 );
 
+-- User edits to shipped tree content. The code seed stays the base layer, so
+-- shipped fixes keep flowing while local changes survive in this table.
+CREATE TABLE IF NOT EXISTS tree_override (
+  node_id     TEXT PRIMARY KEY,
+  tree_id     TEXT NOT NULL,
+  patch       TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tree_override_tree ON tree_override(tree_id);
+
 CREATE TABLE IF NOT EXISTS node_progress (
   node_id      TEXT PRIMARY KEY REFERENCES skill_node(id) ON DELETE CASCADE,
   status       TEXT NOT NULL DEFAULT 'locked' CHECK (status IN ('locked','available','active','mastered','archived')),

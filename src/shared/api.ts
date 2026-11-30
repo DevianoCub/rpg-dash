@@ -9,6 +9,8 @@ import type {
   QuestScope,
   Season,
   SkillEdge,
+  SkillNode,
+  SkillTree,
   SourceKind,
   UnlockRule,
 } from '../core/types.ts';
@@ -57,6 +59,7 @@ export interface DayView {
 
 export interface TreeNodeView {
   id: string;
+  treeId: string;
   title: string;
   description?: string;
   tier: number;
@@ -70,6 +73,7 @@ export interface TreeNodeView {
   status: NodeStatus;
   value: number;
   unlockRule?: UnlockRule;
+  customized: boolean;
 }
 
 export interface LedgerRowView {
@@ -119,6 +123,110 @@ export interface TreeSummary {
   locked: number;
 }
 
+export interface TreeView {
+  id: string;
+  domainId: string;
+  name: string;
+  description: string;
+  version: number;
+  nodes: TreeNodeView[];
+  edges: SkillEdge[];
+  summary: TreeSummary;
+}
+
+export interface SeasonReview {
+  season: Season;
+  day: string;
+  start: string;
+  end: string;
+  daysElapsed: number;
+  daysTotal: number;
+  daysRemaining: number;
+  level: number;
+  title: string;
+  totalXp: number;
+  totalGold: number;
+  sessions: number;
+  minutes: number;
+  activeDays: number;
+  consistency: number;
+  longestStreak: number;
+  questsCompleted: number;
+  questDays: number;
+  domains: ReviewDomainView[];
+  weeks: ReviewWeekView[];
+  attributes: ReviewAttributeView[];
+  trees: ReviewTreeView[];
+  note: string;
+}
+
+export interface ReviewDomainView {
+  domainId: string;
+  name: string;
+  color: string;
+  xp: number;
+  minutes: number;
+  sessions: number;
+  share: number;
+}
+
+export interface ReviewWeekView {
+  weekStart: string;
+  label: string;
+  xp: number;
+  minutes: number;
+}
+
+export interface ReviewAttributeView {
+  id: AttributeId;
+  name: string;
+  start: number;
+  end: number;
+  delta: number;
+}
+
+export interface ReviewTreeView {
+  treeId: string;
+  name: string;
+  domainId: string;
+  color: string;
+  mastered: number;
+  total: number;
+  progress: number;
+}
+
+export interface TreeExport {
+  format: 'life-rpg-tree';
+  version: number;
+  exportedAt: string;
+  tree: SkillTree;
+  nodes: SkillNode[];
+  edges: SkillEdge[];
+}
+
+export type TreeNodePatch = Partial<
+  Omit<
+    Pick<
+      SkillNode,
+      | 'title'
+      | 'description'
+      | 'target'
+      | 'xpReward'
+      | 'tier'
+      | 'kind'
+      | 'unit'
+      | 'evidence'
+      | 'unlockRule'
+      | 'posX'
+      | 'posY'
+      | 'tags'
+    >,
+    'unlockRule'
+  >
+> & {
+  unlockRule?: UnlockRule | null;
+};
+
 export interface AppState {
   day: string;
   today: string;
@@ -131,13 +239,17 @@ export interface AppState {
   };
   activities: ActivityView[];
   days: DayView[];
-  tree: {
-    nodes: TreeNodeView[];
-    edges: SkillEdge[];
-    summary: TreeSummary;
-  };
+  trees: TreeView[];
   analytics: AnalyticsView;
-  nextUnlocks: Array<{ id: string; title: string; tier: number; xpReward: number }>;
+  nextUnlocks: Array<{
+    id: string;
+    title: string;
+    tier: number;
+    xpReward: number;
+    treeId: string;
+    treeName: string;
+    domainId: string;
+  }>;
 }
 
 export interface LogActivityInput {

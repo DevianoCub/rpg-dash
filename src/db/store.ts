@@ -161,6 +161,57 @@ export function uncompleteQuest(db: DatabaseSync, day: string, templateId: strin
   return Number(result.changes) > 0;
 }
 
+export interface TreeOverride {
+  nodeId: string;
+  treeId: string;
+  patch: Record<string, unknown>;
+  updatedAt: string;
+}
+
+export function listTreeOverrides(db: DatabaseSync): TreeOverride[] {
+  const rows = db
+    .prepare('SELECT node_id, tree_id, patch, updated_at FROM tree_override ORDER BY node_id ASC')
+    .all() as Array<Record<string, unknown>>;
+
+  const overrides: TreeOverride[] = [];
+  for (const row of rows) {
+    try {
+      const patch = JSON.parse(String(row.patch)) as unknown;
+      if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) continue;
+      overrides.push({
+        nodeId: String(row.node_id),
+        treeId: String(row.tree_id),
+        patch: patch as Record<string, unknown>,
+        updatedAt: String(row.updated_at),
+      });
+    } catch {
+      // A corrupt override must not take the whole tree offline.
+    }
+  }
+  return overrides;
+}
+
+export function setTreeOverride(
+  db: DatabaseSync,
+  treeId: string,
+  nodeId: string,
+  patch: Record<string, unknown>,
+): void {
+  db.prepare(
+    `INSERT INTO tree_override(node_id, tree_id, patch, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(node_id) DO UPDATE SET
+       tree_id = excluded.tree_id,
+       patch = excluded.patch,
+       updated_at = excluded.updated_at`,
+  ).run(nodeId, treeId, JSON.stringify(patch), new Date().toISOString());
+}
+
+export function deleteTreeOverride(db: DatabaseSync, nodeId: string): boolean {
+  const result = db.prepare('DELETE FROM tree_override WHERE node_id = ?').run(nodeId);
+  return Number(result.changes) > 0;
+}
+
 export function getSetting(db: DatabaseSync, key: string): string | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value;

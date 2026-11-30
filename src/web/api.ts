@@ -1,4 +1,4 @@
-import type { AppState, LogActivityInput } from '../shared/api.ts';
+import type { AppState, LogActivityInput, SeasonReview, TreeNodePatch } from '../shared/api.ts';
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
@@ -20,6 +20,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export interface StateResponse {
   state: AppState;
+}
+
+export interface ImportResponse extends StateResponse {
+  updated: number;
+  reset: number;
+  skipped: number;
 }
 
 export const api = {
@@ -51,6 +57,36 @@ export const api = {
     return request<StateResponse>('/api/quests/reroll', {
       method: 'POST',
       body: JSON.stringify({ day }),
+    });
+  },
+  editNode(treeId: string, nodeId: string, patch: TreeNodePatch): Promise<StateResponse> {
+    return request<StateResponse>(
+      `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(nodeId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+  resetNode(treeId: string, nodeId: string): Promise<StateResponse & { removed: boolean }> {
+    return request<StateResponse & { removed: boolean }>(
+      `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(nodeId)}/override`,
+      { method: 'DELETE' },
+    );
+  },
+  importTree(treeId: string, payload: unknown): Promise<ImportResponse> {
+    return request<ImportResponse>(`/api/trees/${encodeURIComponent(treeId)}/import`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  review(seasonId?: string): Promise<SeasonReview> {
+    return request<SeasonReview>(`/api/review${seasonId ? `?season=${encodeURIComponent(seasonId)}` : ''}`);
+  },
+  saveReviewNote(seasonId: string, note: string): Promise<{ saved: boolean; note: string }> {
+    return request<{ saved: boolean; note: string }>('/api/review/note', {
+      method: 'PUT',
+      body: JSON.stringify({ seasonId, note }),
     });
   },
 };

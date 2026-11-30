@@ -12,7 +12,7 @@ interface TodayProps {
   onComplete: (id: string) => void;
   onUncomplete: (id: string) => void;
   onReroll: () => void;
-  onOpenTree: () => void;
+  onOpenTree: (treeId?: string, nodeId?: string) => void;
   busy: boolean;
 }
 
@@ -111,7 +111,7 @@ export function Today({
         <section className="panel">
           <header className="panel-head">
             <h2>Next unlocks</h2>
-            <button type="button" className="link-btn" onClick={onOpenTree}>tree →</button>
+            <button type="button" className="link-btn" onClick={() => onOpenTree()}>tree →</button>
           </header>
           {state.nextUnlocks.length === 0 ? (
             <p className="empty">Everything reachable is already started.</p>
@@ -119,9 +119,19 @@ export function Today({
             <ul className="unlock-list">
               {state.nextUnlocks.map((node) => (
                 <li key={node.id}>
-                  <span className="unlock-tier">T{node.tier}</span>
-                  <span className="unlock-title">{node.title}</span>
-                  <span className="unlock-xp">+{node.xpReward}</span>
+                  <button
+                    type="button"
+                    className="unlock-item"
+                    onClick={() => onOpenTree(node.treeId, node.id)}
+                    title={`Open ${node.treeName}`}
+                  >
+                    <span className="unlock-tier">T{node.tier}</span>
+                    <span className="unlock-title">
+                      {node.title}
+                      <small>{node.treeName}</small>
+                    </span>
+                    <span className="unlock-xp">+{node.xpReward}</span>
+                  </button>
                 </li>
               ))}
             </ul>

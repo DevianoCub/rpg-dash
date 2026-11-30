@@ -10,13 +10,13 @@ tracked passively and never punished.
 
 ## Status
 
-Phase B is complete: the local hub, the PWA interface, manual logging, daily quests and the
-combat skill tree all run locally.
+Phase C is complete: four skill trees, a season review screen and local tree editing all run
+against the same local SQLite database.
 
 ```
 npm install
 npm run dev       # hub on :3000 + UI on :5173
-npm test          # 70 tests
+npm test          # 74 tests
 npm run typecheck
 npm run build     # production bundle in dist/
 npm start         # one process: API + static UI on :3000
@@ -38,7 +38,7 @@ depend on it.
 | Analytics | `src/core/analytics.ts` | Balance, focus ratio, consistency, regret flags, correlations |
 | Conditions | `src/core/conditions.ts` | Injury / illness / deload / travel modifiers |
 | Schema | `src/db/schema.sql` | Full SQLite schema, including ingestion tables |
-| Seed | `src/data/` | 8 domains, 6 attributes, 29 combat nodes, 36 quests, season 1 |
+| Seed | `src/data/` | 8 domains, 6 attributes, 4 trees / 80 nodes, 44 quests, season 1 |
 | Demo | `src/demo.ts` | End-to-end run of the engine |
 
 ## What Phase B contains
@@ -54,6 +54,19 @@ depend on it.
 | PWA | `public/` | Manifest, icon, offline shell service worker |
 | Dev runner | `scripts/dev.mjs` | Runs the API with `--watch` and Vite together |
 
+## What Phase C contains
+
+| Area | File | What it does |
+|---|---|---|
+| Tree registry | `src/data/trees/index.ts` | One registry for combat, cyber, programming and reading; edges derive from unlock rules |
+| New trees | `src/data/trees/cyber.ts`, `programming.ts`, `reading.ts` | 18 / 17 / 16 nodes across five tiers, each ending in a capstone |
+| Tree content | `src/data/quests.ts` | 44 quests, each optionally pointing at a node in any tree |
+| Overrides | `src/db/schema.sql`, `src/db/store.ts` | `tree_override` keeps user edits while the code seed stays the base layer |
+| Tree service | `src/server/trees.ts` | Effective trees, patch validation, JSON export/import, reset to shipped defaults |
+| Review | `src/server/review.ts` | Season XP, weekly buckets, domain shares, attribute deltas, tree progress, streaks |
+| API | `src/server/app.ts` | Tree export/import, node PATCH/reset, season review and reflection note |
+| UI | `src/web/pages/Tree.tsx`, `Review.tsx` | Tree switcher, node editing, import/export, season review dashboard |
+
 ### Using it
 
 Open `http://127.0.0.1:5173` during development. The hub listens on `127.0.0.1:3000` only;
@@ -63,8 +76,15 @@ there is no auth, so do not expose it without putting a proxy and authentication
   today's entries, next unlocks and 28-day signals.
 - **Character** — attribute radar, per-attribute XP, time ledger, 28-day consistency heatmap
   and the domain configuration table.
-- **Skill tree** — pan/scroll the combat tree, inspect unlock rules and log a session
-  directly against a node. The node is suggested, never required.
+- **Skill tree** — switch between combat, cyber, programming and reading, pan/scroll a tree,
+  inspect unlock rules and log a session directly against a node. The node is suggested,
+  never required.
+- **Edit node** — change title, description, target, XP reward, tier and the unlock rule
+  (JSON). Edits are stored as overrides in SQLite, marked `edited`, and can be reset to the
+  shipped defaults. Export/import a tree as JSON to back it up or move it between machines.
+- **Review** — the current season at a glance: XP and sessions, active days and consistency,
+  longest streak, weekly XP bars, where XP came from, attribute movement, per-tree progress
+  and a reflection note stored with the season.
 - Logging takes the domain, minutes, intensity and an optional note. Logging against a node
   is optional; a session still counts for XP without it.
 - Clicking **Log a 60 min session** in the tree prefills the quick log on Today.
@@ -81,6 +101,12 @@ there is no auth, so do not expose it without putting a proxy and authentication
 | `DELETE` | `/api/quests/:templateId/complete?day=` | Undo a completion |
 | `POST` | `/api/quests/reroll` | Reroll today's quests |
 | `POST` | `/api/events` | Ingestion endpoint; `type: "activity"` is stored, other types go to `inbox_event` |
+| `GET` | `/api/trees/:treeId/export` | Download one effective tree (after local edits) as JSON |
+| `POST` | `/api/trees/:treeId/import` | Apply node fields from JSON; unknown ids are skipped and counted |
+| `PATCH` | `/api/trees/:treeId/nodes/:nodeId` | Edit a node; stored as a `tree_override` patch |
+| `DELETE` | `/api/trees/:treeId/nodes/:nodeId/override` | Reset a node to the shipped defaults |
+| `GET` | `/api/review?season=s1` | Season review aggregates and the stored reflection note |
+| `PUT` | `/api/review/note` | Save the season reflection note |
 | `GET` | `/api/export` | Download activities, quests and settings as JSON |
 
 Activity imports are idempotent through `UNIQUE(source, source_ref)`. An event with an
@@ -178,7 +204,7 @@ recomputes derived values, it never rewrites history silently.
 |---|---|
 | A ✅ | Engine, schema, seed, tests, demo |
 | B ✅ | Hub (HTTP API) + PWA shell + manual logging + daily quests + combat tree UI |
-| C | Season review flow, more trees (cyber, programming, reading), richer tree editing |
+| C ✅ | More trees (cyber, programming, reading), season review, node editing + JSON import/export |
 | D | `POST /api/v1/events` clients + CLI + ActivityWatch/device pollers |
 | E | Analytics, correlations, weekly report, export/import UI |
 | F | Telegram bot, sync, LAN/Tailscale access with authentication |

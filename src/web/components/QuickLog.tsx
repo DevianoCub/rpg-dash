@@ -38,16 +38,19 @@ export function QuickLog({ state, prefill, onClearPrefill, onSubmit, busy }: Qui
 
   const nodeOptions = useMemo(
     () =>
-      state.tree.nodes.filter(
-        (node) =>
-          node.status === 'available' ||
-          node.status === 'active' ||
-          nodeIds.includes(node.id),
-      ),
-    [state.tree.nodes, nodeIds],
+      state.trees
+        .filter((tree) => tree.domainId === domainId)
+        .flatMap((tree) => tree.nodes)
+        .filter(
+          (node) =>
+            node.status === 'available' ||
+            node.status === 'active' ||
+            nodeIds.includes(node.id),
+        ),
+    [state.trees, domainId, nodeIds],
   );
 
-  const showNodes = domainId === 'mma';
+  const showNodes = state.trees.some((tree) => tree.domainId === domainId);
 
   function toggleNode(nodeId: string) {
     setNodeIds((current) =>

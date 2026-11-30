@@ -20,16 +20,16 @@ test('seed populates reference data and is idempotent', () => {
   assert.equal(count(db, 'domain'), 8);
   assert.equal(count(db, 'attribute'), 6);
   assert.equal(count(db, 'domain_attribute'), 19);
-  assert.equal(count(db, 'skill_tree'), 1);
-  assert.equal(count(db, 'skill_node'), 29);
-  assert.equal(count(db, 'quest_template'), 36);
+  assert.equal(count(db, 'skill_tree'), 4);
+  assert.equal(count(db, 'skill_node'), 80);
+  assert.equal(count(db, 'quest_template'), 44);
   assert.equal(count(db, 'season'), 1);
   assert.equal(count(db, 'season_focus'), 2);
   assert.ok(count(db, 'skill_edge') > 0);
 
   seedReferenceData(db);
   assert.equal(count(db, 'domain'), 8);
-  assert.equal(count(db, 'skill_node'), 29);
+  assert.equal(count(db, 'skill_node'), 80);
   db.close();
 });
 
