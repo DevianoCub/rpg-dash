@@ -10,15 +10,21 @@ tracked passively and never punished.
 
 ## Status
 
-Phase A is complete: the engine and the data model, with tests and a terminal demo.
-No web UI yet.
+Phase B is complete: the local hub, the PWA interface, manual logging, daily quests and the
+combat skill tree all run locally.
 
 ```
 npm install
-npm run demo      # three weeks of synthetic life -> character sheet
-npm test          # 61 tests
+npm run dev       # hub on :3000 + UI on :5173
+npm test          # 70 tests
 npm run typecheck
+npm run build     # production bundle in dist/
+npm start         # one process: API + static UI on :3000
 ```
+
+The only required runtime is Node 24. Bun 1.4.4 is available through `nix-shell shell.nix`
+and runs the same code (`node:sqlite` is supported there too), but the project does not
+depend on it.
 
 ## What Phase A contains
 
@@ -34,6 +40,52 @@ npm run typecheck
 | Schema | `src/db/schema.sql` | Full SQLite schema, including ingestion tables |
 | Seed | `src/data/` | 8 domains, 6 attributes, 29 combat nodes, 36 quests, season 1 |
 | Demo | `src/demo.ts` | End-to-end run of the engine |
+
+## What Phase B contains
+
+| Area | File | What it does |
+|---|---|---|
+| Aggregation | `src/core/world.ts` | One `buildWorldState` call derives XP, attributes, levels, node progress, streaks |
+| Persistence | `src/db/store.ts` | Activity/quest CRUD, settings, inbox, JSON export on top of `node:sqlite` |
+| API | `src/server/app.ts` | Hono routes for state, activities, quests, ingestion and export |
+| Server | `src/server/index.ts` | Binds `127.0.0.1:3000`, opens `data/rpg.db`, graceful shutdown |
+| State mapping | `src/server/state.ts` | Turns the world into view models: quests, ledger, regrets, next unlocks |
+| UI | `src/web/` | Today, Character and Skill tree pages, quick log, radar, heatmap |
+| PWA | `public/` | Manifest, icon, offline shell service worker |
+| Dev runner | `scripts/dev.mjs` | Runs the API with `--watch` and Vite together |
+
+### Using it
+
+Open `http://127.0.0.1:5173` during development. The hub listens on `127.0.0.1:3000` only;
+there is no auth, so do not expose it without putting a proxy and authentication in front.
+
+- **Today** — the keystone quest plus two extras, one-tap complete/undo, reroll, quick log,
+  today's entries, next unlocks and 28-day signals.
+- **Character** — attribute radar, per-attribute XP, time ledger, 28-day consistency heatmap
+  and the domain configuration table.
+- **Skill tree** — pan/scroll the combat tree, inspect unlock rules and log a session
+  directly against a node. The node is suggested, never required.
+- Logging takes the domain, minutes, intensity and an optional note. Logging against a node
+  is optional; a session still counts for XP without it.
+- Clicking **Log a 60 min session** in the tree prefills the quick log on Today.
+
+### API
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/health` | Liveness and the current day key |
+| `GET` | `/api/state?day=YYYY-MM-DD` | Full view model for a day (default: today) |
+| `POST` | `/api/activities` | Log one activity |
+| `DELETE` | `/api/activities/:id` | Delete an activity and recompute XP |
+| `POST` | `/api/quests/:templateId/complete` | Complete a daily quest |
+| `DELETE` | `/api/quests/:templateId/complete?day=` | Undo a completion |
+| `POST` | `/api/quests/reroll` | Reroll today's quests |
+| `POST` | `/api/events` | Ingestion endpoint; `type: "activity"` is stored, other types go to `inbox_event` |
+| `GET` | `/api/export` | Download activities, quests and settings as JSON |
+
+Activity imports are idempotent through `UNIQUE(source, source_ref)`. An event with an
+unknown `type` is parked in the inbox with a `202` instead of being dropped.
+
 
 ## The formulas
 
@@ -108,17 +160,25 @@ optional, but it is how the tree stays alive.
 
 ## Why Node instead of Bun
 
-The plan mentioned Bun. This machine has Node 24, which runs TypeScript natively and ships
-`node:sqlite`, so Phase A needs zero runtime dependencies. Hono and a browser client can be
-added on Node later; nothing in `src/core` depends on the runtime.
+Bun 1.4.4 is available via `nix-shell shell.nix`, and the project runs under it. The default
+commands use Node 24 because it runs TypeScript natively and ships `node:sqlite`, so the
+engine and the hub need no extra tooling. Nothing in `src/core` depends on the runtime, and
+switching the scripts to `bun` is a one-line change per script.
+
+## Local data
+
+The SQLite database lives at `data/rpg.db` (`RPG_DB` overrides it) and is ignored by git.
+Use **Export JSON** at `/api/export` for backups or for moving the campaign to another
+machine. Activities are the source of truth: deleting one or changing a formula only
+recomputes derived values, it never rewrites history silently.
 
 ## Roadmap
 
 | Phase | Scope |
 |---|---|
 | A ✅ | Engine, schema, seed, tests, demo |
-| B | Hub (HTTP API) + PWA shell + manual logging |
-| C | Combat tree UI + quests + season view |
-| D | `POST /api/v1/events` + CLI + ActivityWatch poller |
-| E | Analytics, correlations, weekly report |
-| F | Programming tree, Telegram bot, sync, mobile access |
+| B ✅ | Hub (HTTP API) + PWA shell + manual logging + daily quests + combat tree UI |
+| C | Season review flow, more trees (cyber, programming, reading), richer tree editing |
+| D | `POST /api/v1/events` clients + CLI + ActivityWatch/device pollers |
+| E | Analytics, correlations, weekly report, export/import UI |
+| F | Telegram bot, sync, LAN/Tailscale access with authentication |
