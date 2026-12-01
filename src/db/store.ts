@@ -212,6 +212,11 @@ export function deleteTreeOverride(db: DatabaseSync, nodeId: string): boolean {
   return Number(result.changes) > 0;
 }
 
+export function deleteTreeOverridesByTree(db: DatabaseSync, treeId: string): number {
+  const result = db.prepare('DELETE FROM tree_override WHERE tree_id = ?').run(treeId);
+  return Number(result.changes);
+}
+
 export function getSetting(db: DatabaseSync, key: string): string | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value;
@@ -221,6 +226,135 @@ export function setSetting(db: DatabaseSync, key: string, value: string): void {
   db.prepare(
     'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   ).run(key, value);
+}
+
+export interface AppUsageRow {
+  day: string;
+  app: string;
+  category?: string;
+  minutes: number;
+  source: string;
+}
+
+export function replaceAppUsage(
+  db: DatabaseSync,
+  input: { source: string; fromDay: string; toDay: string; rows: readonly AppUsageRow[] },
+): number {
+  const insert = db.prepare(
+    `INSERT INTO app_usage(day, app, category, minutes, source)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(day, app, source) DO UPDATE SET
+       category = excluded.category,
+       minutes = excluded.minutes`,
+  );
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM app_usage WHERE source = ? AND day >= ? AND day <= ?').run(
+      input.source,
+      input.fromDay,
+      input.toDay,
+    );
+    for (const row of input.rows) {
+      const minutes = Math.round(row.minutes);
+      if (minutes <= 0) continue;
+      insert.run(row.day, row.app, row.category ?? null, minutes, row.source);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return input.rows.length;
+}
+
+export function listAppUsage(db: DatabaseSync, fromDay: string, toDay: string): AppUsageRow[] {
+  const rows = db
+    .prepare(
+      `SELECT day, app, category, minutes, source
+       FROM app_usage WHERE day >= ? AND day <= ?
+       ORDER BY day ASC, minutes DESC`,
+    )
+    .all(fromDay, toDay) as Array<Record<string, unknown>>;
+
+  return rows.map((row) => ({
+    day: String(row.day),
+    app: String(row.app),
+    category: row.category === null || row.category === undefined ? undefined : String(row.category),
+    minutes: Number(row.minutes),
+    source: String(row.source),
+  }));
+}
+
+export interface InboxEventRow {
+  id: string;
+  receivedAt: string;
+  source: string;
+  sourceRef?: string;
+  type: string;
+  payload: unknown;
+  status: string;
+  error?: string;
+  processedAt?: string;
+}
+
+export function listInboxEvents(
+  db: DatabaseSync,
+  options: { status?: string; limit?: number } = {},
+): InboxEventRow[] {
+  const status = options.status ?? 'pending';
+  const limit = Math.min(200, Math.max(1, options.limit ?? 50));
+  const rows = db
+    .prepare(
+      `SELECT id, received_at, source, source_ref, type, payload, status, error, processed_at
+       FROM inbox_event WHERE (? = 'all' OR status = ?)
+       ORDER BY received_at DESC LIMIT ?`,
+    )
+    .all(status, status, limit) as Array<Record<string, unknown>>;
+
+  return rows.map((row) => ({
+    id: String(row.id),
+    receivedAt: String(row.received_at),
+    source: String(row.source),
+    sourceRef: row.source_ref === null || row.source_ref === undefined ? undefined : String(row.source_ref),
+    type: String(row.type),
+    payload: parseJson(String(row.payload)),
+    status: String(row.status),
+    error: row.error === null || row.error === undefined ? undefined : String(row.error),
+    processedAt: row.processed_at === null || row.processed_at === undefined ? undefined : String(row.processed_at),
+  }));
+}
+
+export function getInboxEvent(db: DatabaseSync, id: string): InboxEventRow | null {
+  const row = db
+    .prepare(
+      `SELECT id, received_at, source, source_ref, type, payload, status, error, processed_at
+       FROM inbox_event WHERE id = ?`,
+    )
+    .get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    receivedAt: String(row.received_at),
+    source: String(row.source),
+    ...(row.source_ref === null || row.source_ref === undefined ? {} : { sourceRef: String(row.source_ref) }),
+    type: String(row.type),
+    payload: parseJson(String(row.payload)),
+    status: String(row.status),
+    ...(row.error === null || row.error === undefined ? {} : { error: String(row.error) }),
+    ...(row.processed_at === null || row.processed_at === undefined ? {} : { processedAt: String(row.processed_at) }),
+  };
+}
+
+export function setInboxStatus(
+  db: DatabaseSync,
+  id: string,
+  status: 'pending' | 'processed' | 'rejected' | 'duplicate',
+): boolean {
+  const result = db
+    .prepare('UPDATE inbox_event SET status = ?, processed_at = ? WHERE id = ?')
+    .run(status, status === 'pending' ? null : new Date().toISOString(), id);
+  return Number(result.changes) > 0;
 }
 
 export function insertInboxEvent(
@@ -282,4 +416,12 @@ function rowToActivity(row: Record<string, unknown>): Activity {
 
 function isUniqueViolation(error: unknown): boolean {
   return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+}
+
+function parseJson(value: string): unknown {
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return value;
+  }
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppState, LogActivityInput, TreeNodePatch } from '../shared/api.ts';
-import { api } from './api.ts';
+import type { AppState, LogActivityInput, SuggestionView, TreeNodePatch } from '../shared/api.ts';
+import { api, type NewNodeInput, type NewTreeInput, type TreeUpdateInput } from './api.ts';
 import { Shell, type Tab } from './components/Shell.tsx';
 import { Today } from './pages/Today.tsx';
 import { Character } from './pages/Character.tsx';
@@ -94,6 +94,18 @@ export function App() {
     setTab('tree');
   }, []);
 
+  const handleOpenSuggestion = useCallback(
+    (suggestion: SuggestionView) => {
+      if (suggestion.treeId) {
+        handleOpenTree(suggestion.treeId, suggestion.nodeId);
+        return;
+      }
+      const tree = state?.trees.find((candidate) => candidate.domainId === suggestion.domainId);
+      if (tree) handleOpenTree(tree.id, suggestion.nodeId);
+    },
+    [handleOpenTree, state],
+  );
+
   const handleLogNode = useCallback(
     (treeId: string, nodeId: string) => {
       const tree = state?.trees.find((candidate) => candidate.id === treeId);
@@ -117,6 +129,31 @@ export function App() {
 
   const handleImportTree = useCallback(
     (treeId: string, payload: unknown) => run(() => api.importTree(treeId, payload)),
+    [run],
+  );
+
+  const handleCreateTree = useCallback(
+    (input: NewTreeInput) => run(() => api.createTree(input)),
+    [run],
+  );
+
+  const handleUpdateTree = useCallback(
+    (treeId: string, input: TreeUpdateInput) => run(() => api.updateTree(treeId, input)),
+    [run],
+  );
+
+  const handleDeleteTree = useCallback(
+    (treeId: string) => run(() => api.deleteTree(treeId)),
+    [run],
+  );
+
+  const handleCreateNode = useCallback(
+    (treeId: string, input: NewNodeInput) => run(() => api.createNode(treeId, input)),
+    [run],
+  );
+
+  const handleDeleteNode = useCallback(
+    (treeId: string, nodeId: string) => run(() => api.deleteNode(treeId, nodeId)),
     [run],
   );
 
@@ -164,6 +201,7 @@ export function App() {
           onUncomplete={handleUncomplete}
           onReroll={handleReroll}
           onOpenTree={handleOpenTree}
+          onOpenSuggestion={handleOpenSuggestion}
           busy={busy}
         />
       )}
@@ -179,6 +217,11 @@ export function App() {
           onSaveNode={handleSaveNode}
           onResetNode={handleResetNode}
           onImportTree={handleImportTree}
+          onCreateTree={handleCreateTree}
+          onUpdateTree={handleUpdateTree}
+          onDeleteTree={handleDeleteTree}
+          onCreateNode={handleCreateNode}
+          onDeleteNode={handleDeleteNode}
           onError={setError}
           busy={busy}
         />

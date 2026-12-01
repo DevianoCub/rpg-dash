@@ -17,9 +17,9 @@ test('schema applies cleanly to an empty database', () => {
 
 test('seed populates reference data and is idempotent', () => {
   const db = createSeededDatabase();
-  assert.equal(count(db, 'domain'), 8);
+  assert.equal(count(db, 'domain'), 9);
   assert.equal(count(db, 'attribute'), 6);
-  assert.equal(count(db, 'domain_attribute'), 19);
+  assert.equal(count(db, 'domain_attribute'), 22);
   assert.equal(count(db, 'skill_tree'), 4);
   assert.equal(count(db, 'skill_node'), 80);
   assert.equal(count(db, 'quest_template'), 44);
@@ -28,7 +28,7 @@ test('seed populates reference data and is idempotent', () => {
   assert.ok(count(db, 'skill_edge') > 0);
 
   seedReferenceData(db);
-  assert.equal(count(db, 'domain'), 8);
+  assert.equal(count(db, 'domain'), 9);
   assert.equal(count(db, 'skill_node'), 80);
   db.close();
 });

@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { newActivity } from '../core/activity.ts';
 import { isDayKey, localIso, todayKey } from '../core/time.ts';
-import type { Intensity, SourceKind } from '../core/types.ts';
+import type { EvidenceKind, Intensity, NodeKind, NodeUnit, SourceKind } from '../core/types.ts';
 import { DOMAIN_MAP } from '../data/domains.ts';
 import { QUEST_TEMPLATE_MAP } from '../data/quests.ts';
 import {
@@ -12,13 +12,24 @@ import {
   exportAll,
   getSetting,
   insertActivity,
-  insertInboxEvent,
+  listInboxEvents,
+  setInboxStatus,
   setSetting,
   uncompleteQuest,
 } from '../db/store.ts';
+import { ingestBatch, ingestEvent, replayInboxEvent } from './ingest.ts';
+import { hasActiveTokens, verifyApiToken } from './tokens.ts';
 import { buildAppState } from './state.ts';
 import { buildSeasonReview } from './review.ts';
+import { buildUsageReport } from './usage.ts';
 import { exportTree, importTree, resetNodeOverride, updateNodeOverride } from './trees.ts';
+import {
+  addCustomNode,
+  createCustomTree,
+  deleteCustomNode,
+  deleteCustomTree,
+  updateCustomTree,
+} from './customTrees.ts';
 
 const INTENSITIES: ReadonlySet<string> = new Set(['recovery', 'light', 'normal', 'hard', 'max']);
 const SOURCES: ReadonlySet<string> = new Set([
@@ -147,72 +158,158 @@ export function createApp(db: DatabaseSync): Hono {
   });
 
   /**
-   * Ingestion endpoint, designed in Phase A and wired up now. Only `activity`
-   * is handled; everything else is parked in the inbox instead of being lost.
+   * Ingestion endpoint. Only `activity` events become activities; everything
+   * else is parked in the inbox instead of being lost.
    */
   app.post('/api/events', async (c) => {
     const body = await readJson(c.req.raw);
     if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
 
-    const type = typeof body.type === 'string' ? body.type : 'unknown';
-    const source = typeof body.source === 'string' ? body.source : 'import';
-    const sourceRef = typeof body.sourceRef === 'string' ? body.sourceRef : undefined;
+    const result = ingestEvent(db, body);
+    return c.json(result, ingestStatus(result));
+  });
 
-    if (type !== 'activity') {
-      const inboxId = insertInboxEvent(db, { source, sourceRef, type, payload: body });
-      return c.json({ accepted: 0, duplicates: 0, inbox: 1, inboxIds: [inboxId] }, 202);
+  /**
+   * v1 batch ingestion for local clients. Accepts a single event, an array,
+   * or `{ events: [...] }`. If at least one API token exists, a bearer token
+   * is required; on a fresh install the local hub stays open.
+   */
+  app.use('/api/v1/events', async (c, next) => {
+    if (hasActiveTokens(db)) {
+      const header = c.req.header('authorization') ?? '';
+      const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+      const token = bearer || (c.req.header('x-api-token') ?? '');
+      if (!token || !verifyApiToken(db, token)) {
+        return c.json({ error: 'Unauthorized: send a valid bearer token' }, 401);
+      }
     }
+    await next();
+  });
 
+  app.post('/api/v1/events', async (c) => {
+    let raw: unknown;
     try {
-      const startedAt = typeof body.occurred_at === 'string'
-        ? body.occurred_at
-        : typeof body.startedAt === 'string'
-          ? body.startedAt
-          : localIso();
-      const domainId = String(body.domain ?? body.domainId ?? '');
-      if (!DOMAIN_MAP.has(domainId)) throw new Error(`Unknown domain: ${domainId}`);
-
-      const intensity = (typeof body.intensity === 'string' ? body.intensity : 'normal') as Intensity;
-      if (!INTENSITIES.has(intensity)) throw new Error(`Unknown intensity: ${intensity}`);
-
-      const rawNodes = body.nodes ?? body.nodeIds;
-      const activity = newActivity({
-        startedAt,
-        durationMin: Number(body.duration_min ?? body.durationMin),
-        domainId,
-        intensity,
-        source: (SOURCES.has(source) ? source : 'import') as SourceKind,
-        sourceRef,
-        note: typeof body.note === 'string' ? body.note : undefined,
-        nodeIds: toNodeIds(rawNodes),
-        metrics: toMetrics(body.metrics),
-      });
-
-      const result = insertActivity(db, activity);
-      return c.json(
-        {
-          accepted: result.duplicate ? 0 : 1,
-          duplicates: result.duplicate ? 1 : 0,
-          inbox: 0,
-          ids: [result.activity.id],
-        },
-        result.duplicate ? 200 : 201,
-      );
-    } catch (error) {
-      const inboxId = insertInboxEvent(db, {
-        source,
-        sourceRef,
-        type,
-        payload: body,
-        error: error instanceof Error ? error.message : 'Invalid event',
-      });
-      return c.json({ accepted: 0, duplicates: 0, inbox: 1, inboxIds: [inboxId] }, 202);
+      raw = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON body' }, 400);
     }
+
+    const events = Array.isArray(raw)
+      ? raw
+      : isRecord(raw) && Array.isArray(raw.events)
+        ? raw.events
+        : [raw];
+
+    if (events.length === 0) return c.json({ error: 'No events supplied' }, 400);
+    if (events.length > 500) return c.json({ error: 'Too many events in one batch (max 500)' }, 400);
+
+    const result = ingestBatch(db, events);
+    return c.json(result, ingestStatus(result));
+  });
+
+  app.get('/api/inbox', (c) => {
+    const status = c.req.query('status') ?? 'pending';
+    const limit = Number(c.req.query('limit') ?? 50);
+    return c.json({
+      events: listInboxEvents(db, {
+        status,
+        limit: Number.isFinite(limit) ? limit : 50,
+      }),
+    });
+  });
+
+  app.post('/api/inbox/:id/resolve', async (c) => {
+    const body = (await readJson(c.req.raw)) ?? {};
+    const status = body.status;
+    if (status !== 'pending' && status !== 'processed' && status !== 'rejected' && status !== 'duplicate') {
+      return c.json({ error: 'status must be pending, processed, rejected or duplicate' }, 400);
+    }
+    const updated = setInboxStatus(db, c.req.param('id'), status);
+    if (!updated) return c.json({ error: 'Inbox event not found' }, 404);
+    return c.json({ updated: true, status });
+  });
+
+  app.post('/api/inbox/:id/replay', (c) => {
+    const result = replayInboxEvent(db, c.req.param('id'));
+    if (!result) return c.json({ error: 'Inbox event not found' }, 404);
+    return c.json(result);
   });
 
   app.get('/api/export', (c) => {
     c.header('Content-Disposition', `attachment; filename="life-rpg-${todayKey()}.json"`);
     return c.json(exportAll(db));
+  });
+
+  app.post('/api/trees', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    try {
+      const tree = createCustomTree(db, {
+        name: String(body.name ?? ''),
+        domainId: String(body.domainId ?? ''),
+        description: typeof body.description === 'string' ? body.description : undefined,
+      });
+      return c.json({ tree, state: buildAppState(db, todayKey()) }, 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not create tree' }, 400);
+    }
+  });
+
+  app.patch('/api/trees/:treeId', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    try {
+      const tree = updateCustomTree(db, c.req.param('treeId'), {
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(body.description !== undefined ? { description: String(body.description) } : {}),
+        ...(body.domainId !== undefined ? { domainId: String(body.domainId) } : {}),
+      });
+      return c.json({ tree, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not update tree' }, 400);
+    }
+  });
+
+  app.delete('/api/trees/:treeId', (c) => {
+    try {
+      const removed = deleteCustomTree(db, c.req.param('treeId'));
+      return c.json({ removed, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not delete tree' }, 400);
+    }
+  });
+
+  app.post('/api/trees/:treeId/nodes', async (c) => {
+    const body = await readJson(c.req.raw);
+    if (!body) return c.json({ error: 'Invalid JSON body' }, 400);
+
+    try {
+      const node = addCustomNode(db, c.req.param('treeId'), {
+        title: String(body.title ?? ''),
+        description: typeof body.description === 'string' ? body.description : undefined,
+        ...(body.tier !== undefined ? { tier: Number(body.tier) } : {}),
+        ...(body.kind !== undefined ? { kind: body.kind as NodeKind } : {}),
+        ...(body.unit !== undefined ? { unit: body.unit as NodeUnit } : {}),
+        ...(body.target !== undefined ? { target: Number(body.target) } : {}),
+        ...(body.xpReward !== undefined ? { xpReward: Number(body.xpReward) } : {}),
+        ...(body.evidence !== undefined ? { evidence: body.evidence as EvidenceKind } : {}),
+        ...(typeof body.prereqNodeId === 'string' && body.prereqNodeId ? { prereqNodeId: body.prereqNodeId } : {}),
+      });
+      return c.json({ node, state: buildAppState(db, todayKey()) }, 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not add node' }, 400);
+    }
+  });
+
+  app.delete('/api/trees/:treeId/nodes/:nodeId', (c) => {
+    try {
+      const removed = deleteCustomNode(db, c.req.param('treeId'), c.req.param('nodeId'));
+      return c.json({ removed, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not delete node' }, 400);
+    }
   });
 
   app.get('/api/trees/:treeId/export', (c) => {
@@ -258,6 +355,21 @@ export function createApp(db: DatabaseSync): Hono {
     }
   });
 
+  app.get('/api/usage', (c) => {
+    const days = Number(c.req.query('days') ?? 28);
+    const toDay = c.req.query('day');
+    try {
+      return c.json(
+        buildUsageReport(db, {
+          days: Number.isFinite(days) ? days : 28,
+          ...(toDay && isDayKey(toDay) ? { toDay } : {}),
+        }),
+      );
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not build usage report' }, 400);
+    }
+  });
+
   app.get('/api/review', (c) => {
     try {
       return c.json(buildSeasonReview(db, c.req.query('season')));
@@ -290,6 +402,12 @@ export function createApp(db: DatabaseSync): Hono {
   }
 
   return app;
+}
+
+function ingestStatus(result: { accepted: number; duplicates: number; inbox: number }): 200 | 201 | 202 {
+  if (result.accepted > 0) return 201;
+  if (result.duplicates > 0) return 200;
+  return 202;
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {

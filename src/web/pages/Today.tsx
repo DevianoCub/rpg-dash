@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { AppState, LogActivityInput, QuestView } from '../../shared/api.ts';
+import type { AppState, LogActivityInput, QuestView, SuggestionView } from '../../shared/api.ts';
 import { formatMinutes, formatTime } from '../format.ts';
 import { QuickLog } from '../components/QuickLog.tsx';
 
@@ -13,6 +13,7 @@ interface TodayProps {
   onUncomplete: (id: string) => void;
   onReroll: () => void;
   onOpenTree: (treeId?: string, nodeId?: string) => void;
+  onOpenSuggestion: (suggestion: SuggestionView) => void;
   busy: boolean;
 }
 
@@ -26,6 +27,7 @@ export function Today({
   onUncomplete,
   onReroll,
   onOpenTree,
+  onOpenSuggestion,
   busy,
 }: TodayProps) {
   const quests = [state.quests.keystone, ...state.quests.extras].filter(
@@ -108,6 +110,37 @@ export function Today({
       </div>
 
       <aside className="today-aside">
+        <section className="panel">
+          <header className="panel-head">
+            <h2>What next</h2>
+            <span>{state.suggestions.length}</span>
+          </header>
+          {state.suggestions.length === 0 ? (
+            <p className="empty">Log a session to unlock suggestions.</p>
+          ) : (
+            <ul className="suggestion-list">
+              {state.suggestions.map((suggestion) => (
+                <li key={suggestion.id}>
+                  <button
+                    type="button"
+                    className="suggestion-item"
+                    style={{ '--suggestion-color': suggestion.domainColor } as CSSProperties}
+                    onClick={() => onOpenSuggestion(suggestion)}
+                  >
+                    <span className="suggestion-top">
+                      <span className="suggestion-kind">{suggestion.kind}</span>
+                      <span className="suggestion-domain">{suggestion.domainName}</span>
+                      <span className="suggestion-time">{formatMinutes(suggestion.timeCost)}</span>
+                    </span>
+                    <strong>{suggestion.title}</strong>
+                    <span className="suggestion-reason">{suggestion.reason}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         <section className="panel">
           <header className="panel-head">
             <h2>Next unlocks</h2>

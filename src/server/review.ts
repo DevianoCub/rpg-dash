@@ -9,6 +9,7 @@ import type {
 import { ATTRIBUTES, CURRENT_SEASON, DOMAINS, DOMAIN_ATTRIBUTES, DOMAIN_MAP } from '../data/domains.ts';
 import { buildWorldState } from '../core/world.ts';
 import { consistency } from '../core/analytics.ts';
+import { treeRank } from '../core/rank.ts';
 import { daysBetween } from '../core/quests.ts';
 import { addDays, dayRange, todayKey } from '../core/time.ts';
 import { getSetting, listActivities, listAllQuestCompletions } from '../db/store.ts';
@@ -215,6 +216,7 @@ function buildTrees(
       ratio += Math.min(1, (state?.value ?? 0) / node.target);
     }
 
+    const completion = entry.nodes.length > 0 ? ratio / entry.nodes.length : 0;
     return {
       treeId: entry.tree.id,
       name: entry.tree.name,
@@ -222,7 +224,8 @@ function buildTrees(
       color: domain?.color ?? '#8b8f9a',
       mastered,
       total: entry.nodes.length,
-      progress: entry.nodes.length > 0 ? round4(ratio / entry.nodes.length) : 0,
+      progress: round4(completion),
+      rank: treeRank({ mastered, total: entry.nodes.length, completion }),
     };
   });
 }

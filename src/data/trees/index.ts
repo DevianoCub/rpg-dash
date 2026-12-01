@@ -9,6 +9,8 @@ export interface TreeDefinition {
   tree: SkillTree;
   nodes: SkillNode[];
   edges: SkillEdge[];
+  /** True for user-built trees, false for the shipped seeds. */
+  custom?: boolean;
 }
 
 export const TREES: TreeDefinition[] = [

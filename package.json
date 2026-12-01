@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
     "demo": "node src/demo.ts",
+    "rpg": "node src/cli.ts",
     "check": "npm run typecheck && npm test"
   },
   "devDependencies": {

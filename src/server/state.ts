@@ -9,6 +9,9 @@ import type { WorldState } from '../core/world.ts';
 import { buildDailyQuests, daysBetween } from '../core/quests.ts';
 import { nextBestNodes } from '../core/progress.ts';
 import { balanceIndex, consistency, focusRatio, inputOutputRatio, regretFlags } from '../core/analytics.ts';
+import { overallRank, rankFromScore, treeRank } from '../core/rank.ts';
+import { buildSuggestions } from './suggestions.ts';
+import { buildUsageReport } from './usage.ts';
 import { addDays, dayRange, isDayKey, todayKey } from '../core/time.ts';
 import { getSetting, listActivities, listAllQuestCompletions, listQuestCompletions } from '../db/store.ts';
 
@@ -123,21 +126,33 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
 
   const trees: TreeView[] = effective.trees.map((entry) => {
     const nodes = entry.nodes.map((node) => toNodeView(node, world, effective.customized));
+    const mastered = nodes.filter((node) => node.status === 'mastered').length;
+    const completion = completionRatio(entry.nodes, world.nodeProgress);
     return {
       id: entry.tree.id,
       domainId: entry.tree.domainId,
       name: entry.tree.name,
       description: entry.tree.description,
       version: entry.tree.version,
+      custom: entry.custom ?? false,
       nodes,
       edges: entry.edges,
       summary: {
-        mastered: nodes.filter((node) => node.status === 'mastered').length,
+        mastered,
         active: nodes.filter((node) => node.status === 'active').length,
         available: nodes.filter((node) => node.status === 'available').length,
         locked: nodes.filter((node) => node.status === 'locked').length,
       },
+      rank: treeRank({ mastered, total: entry.nodes.length, completion }),
     };
+  });
+
+  const masteredNodes = trees.reduce((sum, tree) => sum + tree.summary.mastered, 0);
+  const totalNodes = trees.reduce((sum, tree) => sum + tree.nodes.length, 0);
+  const characterRank = overallRank({
+    attributeScores: world.character.attributeScores,
+    mastered: masteredNodes,
+    totalNodes,
   });
 
   const treeOfNode = new Map<string, { treeId: string; treeName: string; domainId: string }>();
@@ -157,6 +172,22 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
     return { day: cursor, xp: close?.totalXp ?? 0, minutes };
   });
 
+  const regrets = regretFlags(DOMAINS, world.lastActivityDay, day, 14, 4);
+  const usage = buildUsageReport(db, { days: WINDOW_DAYS, toDay: day });
+  const suggestions = buildSuggestions({
+    level: world.character.level.level,
+    nodes: effective.nodes,
+    progress: world.nodeProgress,
+    treeOfNode,
+    focusDomains: CURRENT_SEASON.focusDomains,
+    usage,
+    neglect: regrets.map((flag) => ({
+      domainId: flag.domainId,
+      daysSince: flag.daysSince,
+      never: flag.never,
+    })),
+  });
+
   return {
     day,
     today,
@@ -165,6 +196,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
       totalGold: world.character.totalGold,
       level: world.character.level.level,
       title: world.character.level.title,
+      rank: characterRank,
       xpIntoLevel: world.character.level.xpIntoLevel,
       xpForNext: world.character.level.xpForNext,
       progress: world.character.level.progress,
@@ -173,6 +205,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
         name: attribute.name,
         score: world.character.attributeScores[attribute.id],
         xp: world.character.attributeXp[attribute.id],
+        rank: rankFromScore(world.character.attributeScores[attribute.id]),
       })),
       activityCount: world.character.activityCount,
       questCount: world.character.questCount,
@@ -187,13 +220,15 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
     activities: dayActivities,
     days,
     trees,
+    suggestions,
+    usage,
     analytics: {
       focusRatio: focusRatio(windowMinutes, CURRENT_SEASON.focusDomains),
       balance: balanceIndex(windowMinutes),
       consistency: consistency(activeDaysInWindow, WINDOW_DAYS),
       inputOutput: inputOutputRatio(windowMinutes, DOMAIN_MAP),
       timeLedger,
-      regrets: regretFlags(DOMAINS, world.lastActivityDay, day, 14, 4).map((flag) => ({
+      regrets: regrets.map((flag) => ({
         domainId: flag.domainId,
         name: DOMAIN_MAP.get(flag.domainId)?.name ?? flag.domainId,
         priority: flag.priority,
@@ -215,6 +250,19 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
       };
     }),
   };
+}
+
+function completionRatio(
+  nodes: readonly SkillNode[],
+  progress: ReadonlyMap<string, { value: number }>,
+): number {
+  if (nodes.length === 0) return 0;
+  let sum = 0;
+  for (const node of nodes) {
+    const value = progress.get(node.id)?.value ?? 0;
+    sum += Math.min(1, value / node.target);
+  }
+  return sum / nodes.length;
 }
 
 function toNodeView(node: SkillNode, world: WorldState, customized: ReadonlySet<string>): TreeNodeView {

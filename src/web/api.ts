@@ -1,4 +1,29 @@
 import type { AppState, LogActivityInput, SeasonReview, TreeNodePatch } from '../shared/api.ts';
+import type { EvidenceKind, NodeKind, NodeUnit, SkillNode, SkillTree } from '../core/types.ts';
+
+export interface NewTreeInput {
+  name: string;
+  domainId: string;
+  description?: string;
+}
+
+export interface TreeUpdateInput {
+  name?: string;
+  domainId?: string;
+  description?: string;
+}
+
+export interface NewNodeInput {
+  title: string;
+  description?: string;
+  tier?: number;
+  kind?: NodeKind;
+  unit?: NodeUnit;
+  target?: number;
+  xpReward?: number;
+  evidence?: EvidenceKind;
+  prereqNodeId?: string;
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
@@ -71,6 +96,35 @@ export const api = {
   resetNode(treeId: string, nodeId: string): Promise<StateResponse & { removed: boolean }> {
     return request<StateResponse & { removed: boolean }>(
       `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(nodeId)}/override`,
+      { method: 'DELETE' },
+    );
+  },
+  createTree(input: NewTreeInput): Promise<StateResponse & { tree: SkillTree }> {
+    return request<StateResponse & { tree: SkillTree }>('/api/trees', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  updateTree(treeId: string, input: TreeUpdateInput): Promise<StateResponse & { tree: SkillTree }> {
+    return request<StateResponse & { tree: SkillTree }>(`/api/trees/${encodeURIComponent(treeId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    });
+  },
+  deleteTree(treeId: string): Promise<StateResponse & { removed: boolean }> {
+    return request<StateResponse & { removed: boolean }>(`/api/trees/${encodeURIComponent(treeId)}`, {
+      method: 'DELETE',
+    });
+  },
+  createNode(treeId: string, input: NewNodeInput): Promise<StateResponse & { node: SkillNode }> {
+    return request<StateResponse & { node: SkillNode }>(`/api/trees/${encodeURIComponent(treeId)}/nodes`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+  deleteNode(treeId: string, nodeId: string): Promise<StateResponse & { removed: boolean }> {
+    return request<StateResponse & { removed: boolean }>(
+      `/api/trees/${encodeURIComponent(treeId)}/nodes/${encodeURIComponent(nodeId)}`,
       { method: 'DELETE' },
     );
   },

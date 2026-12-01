@@ -14,12 +14,14 @@ import type {
   SourceKind,
   UnlockRule,
 } from '../core/types.ts';
+import type { RankInfo } from '../core/rank.ts';
 
 export interface AttributeView {
   id: AttributeId;
   name: string;
   score: number;
   xp: number;
+  rank: RankInfo;
 }
 
 export interface QuestView {
@@ -107,6 +109,7 @@ export interface CharacterView {
   totalGold: number;
   level: number;
   title: string;
+  rank: RankInfo;
   xpIntoLevel: number;
   xpForNext: number;
   progress: number;
@@ -129,9 +132,11 @@ export interface TreeView {
   name: string;
   description: string;
   version: number;
+  custom: boolean;
   nodes: TreeNodeView[];
   edges: SkillEdge[];
   summary: TreeSummary;
+  rank: RankInfo;
 }
 
 export interface SeasonReview {
@@ -193,6 +198,60 @@ export interface ReviewTreeView {
   mastered: number;
   total: number;
   progress: number;
+  rank: RankInfo;
+}
+
+export interface UsageAppView {
+  app: string;
+  minutes: number;
+  share: number;
+  category: string;
+}
+
+export interface UsageDayView {
+  day: string;
+  minutes: number;
+}
+
+export interface UsageCategoryView {
+  category: string;
+  minutes: number;
+  share: number;
+}
+
+export type SuggestionKind = 'project' | 'study' | 'practice' | 'recovery';
+
+export interface SuggestionView {
+  id: string;
+  kind: SuggestionKind;
+  title: string;
+  description: string;
+  domainId: string;
+  domainName: string;
+  domainColor: string;
+  /** Suggested session length in minutes. */
+  timeCost: number;
+  difficulty: number;
+  /** Why this showed up now. */
+  reason: string;
+  source: 'catalog' | 'node';
+  nodeId?: string;
+  treeId?: string;
+  treeName?: string;
+  score: number;
+}
+
+export interface UsageReport {
+  fromDay: string;
+  toDay: string;
+  days: number;
+  totalMinutes: number;
+  dailyAverage: number;
+  activeDays: number;
+  apps: UsageAppView[];
+  daily: UsageDayView[];
+  categories: UsageCategoryView[];
+  sources: string[];
 }
 
 export interface TreeExport {
@@ -240,6 +299,8 @@ export interface AppState {
   activities: ActivityView[];
   days: DayView[];
   trees: TreeView[];
+  suggestions: SuggestionView[];
+  usage: UsageReport;
   analytics: AnalyticsView;
   nextUnlocks: Array<{
     id: string;

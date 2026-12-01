@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ChangeEvent, FormEvent } from 'react';
 import type { AppState, TreeNodePatch, TreeNodeView, TreeView } from '../../shared/api.ts';
-import type { UnlockRule } from '../../core/types.ts';
+import type { Domain, EvidenceKind, NodeKind, NodeUnit, UnlockRule } from '../../core/types.ts';
+import type { NewNodeInput, NewTreeInput, TreeUpdateInput } from '../api.ts';
 
 export interface TreeSelection {
   treeId?: string;
@@ -16,6 +17,11 @@ interface TreeProps {
   onSaveNode: (treeId: string, nodeId: string, patch: TreeNodePatch) => Promise<boolean>;
   onResetNode: (treeId: string, nodeId: string) => Promise<boolean>;
   onImportTree: (treeId: string, payload: unknown) => Promise<boolean>;
+  onCreateTree: (input: NewTreeInput) => Promise<boolean>;
+  onUpdateTree: (treeId: string, input: TreeUpdateInput) => Promise<boolean>;
+  onDeleteTree: (treeId: string) => Promise<boolean>;
+  onCreateNode: (treeId: string, input: NewNodeInput) => Promise<boolean>;
+  onDeleteNode: (treeId: string, nodeId: string) => Promise<boolean>;
   onError: (message: string) => void;
   busy: boolean;
 }
@@ -31,11 +37,19 @@ export function Tree({
   onSaveNode,
   onResetNode,
   onImportTree,
+  onCreateTree,
+  onUpdateTree,
+  onDeleteTree,
+  onCreateNode,
+  onDeleteNode,
   onError,
   busy,
 }: TreeProps) {
   const [treeId, setTreeId] = useState<string>(() => selection?.treeId ?? state.trees[0]?.id ?? '');
   const [selectedId, setSelectedId] = useState<string | null>(selection?.nodeId ?? null);
+  const [creatingTree, setCreatingTree] = useState(false);
+  const [editingTree, setEditingTree] = useState(false);
+  const [creatingNode, setCreatingNode] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -44,6 +58,20 @@ export function Tree({
     setSelectedId(selection.nodeId ?? null);
     onClearSelection();
   }, [selection, onClearSelection]);
+
+  // A deleted custom tree must not leave the view pointing at a ghost id.
+  useEffect(() => {
+    if (state.trees.length === 0) return;
+    if (!state.trees.some((entry) => entry.id === treeId)) {
+      setTreeId(state.trees[0]!.id);
+      setSelectedId(null);
+    }
+  }, [state.trees, treeId]);
+
+  useEffect(() => {
+    setEditingTree(false);
+    setCreatingNode(false);
+  }, [treeId]);
 
   const tree = state.trees.find((candidate) => candidate.id === treeId) ?? state.trees[0];
   const byId = useMemo(
@@ -68,6 +96,16 @@ export function Tree({
     setTreeId(id);
     setSelectedId(null);
   }
+
+  const handleTreeDelete = async () => {
+    if (!window.confirm(`Delete the custom tree "${tree.name}" and all of its nodes?`)) return;
+    const ok = await onDeleteTree(tree.id);
+    if (ok) {
+      setSelectedId(null);
+      setCreatingNode(false);
+      setEditingTree(false);
+    }
+  };
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -117,7 +155,10 @@ export function Tree({
         </div>
 
         <div className="tree-toolbar">
-          <p className="tree-description">{tree.description}</p>
+          <div>
+            <p className="tree-description">{tree.description || 'No description yet.'}</p>
+            <span className="tree-rank">Rank {tree.rank.label} · {tree.rank.score}/100</span>
+          </div>
           <div className="tree-toolbar-actions">
             <a
               className="btn btn-ghost"
@@ -130,8 +171,65 @@ export function Tree({
               Import JSON
             </button>
             <input ref={fileInput} type="file" accept="application/json,.json" hidden onChange={handleFile} />
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setCreatingTree((value) => !value)}
+              disabled={busy}
+            >
+              New tree
+            </button>
+            {tree.custom && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setCreatingNode((value) => !value)}
+                  disabled={busy}
+                >
+                  Add node
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => setEditingTree((value) => !value)}
+                  disabled={busy}
+                >
+                  Rename
+                </button>
+                <button type="button" className="btn btn-danger" onClick={() => void handleTreeDelete()} disabled={busy}>
+                  Delete tree
+                </button>
+              </>
+            )}
           </div>
         </div>
+
+        {creatingTree && (
+          <NewTreeForm
+            domains={state.domains}
+            busy={busy}
+            onCancel={() => setCreatingTree(false)}
+            onSubmit={async (input) => {
+              const ok = await onCreateTree(input);
+              if (ok) setCreatingTree(false);
+              return ok;
+            }}
+          />
+        )}
+
+        {editingTree && tree.custom && (
+          <TreeEditForm
+            tree={tree}
+            busy={busy}
+            onCancel={() => setEditingTree(false)}
+            onSubmit={async (input) => {
+              const ok = await onUpdateTree(tree.id, input);
+              if (ok) setEditingTree(false);
+              return ok;
+            }}
+          />
+        )}
 
         <div className="tree-scroll">
           <div className="tree-canvas" style={{ width, height }}>
@@ -193,21 +291,37 @@ export function Tree({
       </section>
 
       <aside className="panel tree-detail">
+        {creatingNode && tree.custom && (
+          <NewNodeForm
+            tree={tree}
+            busy={busy}
+            onCancel={() => setCreatingNode(false)}
+            onSubmit={async (input) => {
+              const ok = await onCreateNode(tree.id, input);
+              if (ok) setCreatingNode(false);
+              return ok;
+            }}
+          />
+        )}
+
         {selected ? (
           <NodeDetail
             key={selected.id}
             node={selected}
+            tree={tree}
             byId={byId}
             onLogNode={onLogNode}
             onSaveNode={onSaveNode}
             onResetNode={onResetNode}
+            onDeleteNode={onDeleteNode}
             busy={busy}
           />
-        ) : (
+        ) : !creatingNode ? (
           <div className="empty">
             <p>Pick a node to see what it takes and log a session against it.</p>
+            {tree.custom && <p className="hint">This is your tree. Use “Add node” to grow it.</p>}
           </div>
-        )}
+        ) : null}
       </aside>
     </div>
   );
@@ -215,17 +329,21 @@ export function Tree({
 
 function NodeDetail({
   node,
+  tree,
   byId,
   onLogNode,
   onSaveNode,
   onResetNode,
+  onDeleteNode,
   busy,
 }: {
   node: TreeNodeView;
+  tree: TreeView;
   byId: ReadonlyMap<string, TreeNodeView>;
   onLogNode: (treeId: string, nodeId: string) => void;
   onSaveNode: (treeId: string, nodeId: string, patch: TreeNodePatch) => Promise<boolean>;
   onResetNode: (treeId: string, nodeId: string) => Promise<boolean>;
+  onDeleteNode: (treeId: string, nodeId: string) => Promise<boolean>;
   busy: boolean;
 }) {
   const [editing, setEditing] = useState(false);
@@ -285,6 +403,11 @@ function NodeDetail({
     if (!window.confirm('Reset this node to the shipped defaults?')) return;
     const ok = await onResetNode(node.treeId, node.id);
     if (ok) setEditing(false);
+  }
+
+  async function remove() {
+    if (!window.confirm(`Delete "${node.title}" from this tree?`)) return;
+    await onDeleteNode(node.treeId, node.id);
   }
 
   return (
@@ -414,6 +537,12 @@ function NodeDetail({
           <button type="button" className="btn btn-ghost full" onClick={startEdit} disabled={busy}>
             Edit node
           </button>
+
+          {tree.custom && (
+            <button type="button" className="btn btn-danger full" onClick={() => void remove()} disabled={busy}>
+              Delete node
+            </button>
+          )}
         </>
       )}
     </div>
@@ -438,6 +567,304 @@ function toForm(node: TreeNodeView): NodeForm {
     tier: String(node.tier),
     unlockRule: node.unlockRule ? JSON.stringify(node.unlockRule, null, 2) : '',
   };
+}
+
+const NODE_KIND_OPTIONS: NodeKind[] = ['habit', 'drill', 'knowledge', 'milestone', 'capstone'];
+const NODE_UNIT_OPTIONS: NodeUnit[] = ['sessions', 'minutes', 'reps', 'pages', 'percent', 'rounds', 'binary'];
+const EVIDENCE_OPTIONS: EvidenceKind[] = ['manual', 'github', 'htb', 'wakatime', 'test'];
+
+function NewTreeForm({
+  domains,
+  busy,
+  onCancel,
+  onSubmit,
+}: {
+  domains: Domain[];
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (input: NewTreeInput) => Promise<boolean>;
+}) {
+  const [name, setName] = useState('');
+  const [domainId, setDomainId] = useState(domains[0]?.id ?? '');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) {
+      setError('Name is required');
+      return;
+    }
+    setError(null);
+    const ok = await onSubmit({
+      name: name.trim(),
+      domainId,
+      ...(description.trim() ? { description: description.trim() } : {}),
+    });
+    if (!ok) setError('Could not create the tree');
+  }
+
+  return (
+    <form className="builder-form" onSubmit={submit}>
+      <header>
+        <span className="eyebrow">Custom tree</span>
+        <h3>Start a tree for any hobby</h3>
+        <p className="hint">Guitar, chess, cooking, languages — anything that deserves its own ladder.</p>
+      </header>
+
+      <div className="edit-grid">
+        <label className="field">
+          <span>Name</span>
+          <input
+            type="text"
+            value={name}
+            maxLength={80}
+            placeholder="Guitar"
+            onChange={(event) => setName(event.target.value)}
+            required
+          />
+        </label>
+        <label className="field">
+          <span>Domain</span>
+          <select value={domainId} onChange={(event) => setDomainId(event.target.value)}>
+            {domains.map((domain) => (
+              <option key={domain.id} value={domain.id}>{domain.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <label className="field">
+        <span>Description</span>
+        <textarea
+          rows={2}
+          value={description}
+          maxLength={500}
+          placeholder="What this tree is for, and how you want to climb it."
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </label>
+
+      {error && <p className="edit-error">{error}</p>}
+
+      <div className="edit-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? 'Creating…' : 'Create tree'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function TreeEditForm({
+  tree,
+  busy,
+  onCancel,
+  onSubmit,
+}: {
+  tree: TreeView;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (input: TreeUpdateInput) => Promise<boolean>;
+}) {
+  const [name, setName] = useState(tree.name);
+  const [description, setDescription] = useState(tree.description);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) {
+      setError('Name is required');
+      return;
+    }
+    setError(null);
+    const ok = await onSubmit({ name: name.trim(), description: description.trim() });
+    if (!ok) setError('Could not update the tree');
+  }
+
+  return (
+    <form className="builder-form" onSubmit={submit}>
+      <header>
+        <span className="eyebrow">Edit tree</span>
+        <h3>{tree.name}</h3>
+      </header>
+
+      <label className="field">
+        <span>Name</span>
+        <input
+          type="text"
+          value={name}
+          maxLength={80}
+          onChange={(event) => setName(event.target.value)}
+          required
+        />
+      </label>
+
+      <label className="field">
+        <span>Description</span>
+        <textarea
+          rows={2}
+          value={description}
+          maxLength={500}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </label>
+
+      {error && <p className="edit-error">{error}</p>}
+
+      <div className="edit-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? 'Saving…' : 'Save tree'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function NewNodeForm({
+  tree,
+  busy,
+  onCancel,
+  onSubmit,
+}: {
+  tree: TreeView;
+  busy: boolean;
+  onCancel: () => void;
+  onSubmit: (input: NewNodeInput) => Promise<boolean>;
+}) {
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [tier, setTier] = useState('0');
+  const [kind, setKind] = useState<NodeKind>('habit');
+  const [unit, setUnit] = useState<NodeUnit>('sessions');
+  const [target, setTarget] = useState('6');
+  const [xpReward, setXpReward] = useState('40');
+  const [evidence, setEvidence] = useState<EvidenceKind>('manual');
+  const [prereqNodeId, setPrereqNodeId] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const targetNum = Number(target);
+    const xpNum = Number(xpReward);
+    const tierNum = Number(tier);
+
+    if (!title.trim()) {
+      setError('Title is required');
+      return;
+    }
+    if (!Number.isFinite(targetNum) || targetNum <= 0) {
+      setError('Target must be positive');
+      return;
+    }
+    if (!Number.isFinite(xpNum) || xpNum < 0) {
+      setError('XP reward must be zero or more');
+      return;
+    }
+    if (!Number.isInteger(tierNum) || tierNum < 0) {
+      setError('Tier must be a non-negative integer');
+      return;
+    }
+
+    setError(null);
+    const ok = await onSubmit({
+      title: title.trim(),
+      ...(description.trim() ? { description: description.trim() } : {}),
+      tier: tierNum,
+      kind,
+      unit,
+      target: targetNum,
+      xpReward: xpNum,
+      evidence,
+      ...(prereqNodeId ? { prereqNodeId } : {}),
+    });
+    if (!ok) setError('Could not add the node');
+  }
+
+  return (
+    <form className="builder-form builder-node" onSubmit={submit}>
+      <header>
+        <span className="eyebrow">New node</span>
+        <h3>Add to {tree.name.split(' — ')[0]}</h3>
+      </header>
+
+      <label className="field">
+        <span>Title</span>
+        <input
+          type="text"
+          value={title}
+          maxLength={120}
+          placeholder="Open chords"
+          onChange={(event) => setTitle(event.target.value)}
+          required
+        />
+      </label>
+
+      <label className="field">
+        <span>Description</span>
+        <textarea
+          rows={2}
+          value={description}
+          maxLength={600}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </label>
+
+      <div className="edit-grid">
+        <label className="field">
+          <span>Tier</span>
+          <input type="number" min={0} step={1} value={tier} onChange={(event) => setTier(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>Kind</span>
+          <select value={kind} onChange={(event) => setKind(event.target.value as NodeKind)}>
+            {NODE_KIND_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>Unit</span>
+          <select value={unit} onChange={(event) => setUnit(event.target.value as NodeUnit)}>
+            {NODE_UNIT_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </label>
+        <label className="field">
+          <span>Target</span>
+          <input type="number" min={0.01} step="any" value={target} onChange={(event) => setTarget(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>XP reward</span>
+          <input type="number" min={0} step={5} value={xpReward} onChange={(event) => setXpReward(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>Evidence</span>
+          <select value={evidence} onChange={(event) => setEvidence(event.target.value as EvidenceKind)}>
+            {EVIDENCE_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </label>
+      </div>
+
+      <label className="field">
+        <span>Unlocks after (optional)</span>
+        <select value={prereqNodeId} onChange={(event) => setPrereqNodeId(event.target.value)}>
+          <option value="">Always available</option>
+          {tree.nodes.map((node) => (
+            <option key={node.id} value={node.id}>{node.title}</option>
+          ))}
+        </select>
+      </label>
+
+      {error && <p className="edit-error">{error}</p>}
+
+      <div className="edit-actions">
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>
+          {busy ? 'Adding…' : 'Add node'}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 function shortTreeName(tree: TreeView): string {

@@ -95,6 +95,19 @@ export const DOMAINS: Domain[] = [
     sortOrder: 7,
   },
   {
+    // The home for hobby trees that do not belong to a focus domain.
+    id: 'craft',
+    name: 'Craft & hobbies',
+    kind: 'creative',
+    ioRole: 'output',
+    xpWeight: 0.9,
+    dailyCapMin: 180,
+    status: 'active',
+    priority: 2,
+    color: '#d6409f',
+    sortOrder: 8,
+  },
+  {
     id: 'screen',
     name: 'Screen time',
     kind: 'meta',
@@ -104,7 +117,7 @@ export const DOMAINS: Domain[] = [
     status: 'passive',
     priority: 1,
     color: '#6b7280',
-    sortOrder: 8,
+    sortOrder: 9,
   },
 ];
 
@@ -139,6 +152,10 @@ export const DOMAIN_ATTRIBUTES: DomainAttributeWeight[] = [
 
   { domainId: 'social', attributeId: 'CHA', weight: 0.7 },
   { domainId: 'social', attributeId: 'WIS', weight: 0.3 },
+
+  { domainId: 'craft', attributeId: 'DEX', weight: 0.45 },
+  { domainId: 'craft', attributeId: 'WIS', weight: 0.25 },
+  { domainId: 'craft', attributeId: 'CHA', weight: 0.3 },
 ];
 
 export const CURRENT_SEASON: Season = {

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server/app.ts';
-import { openStore } from '../src/db/store.ts';
+import { insertInboxEvent, openStore } from '../src/db/store.ts';
+import { createApiToken } from '../src/server/tokens.ts';
 import type { AppState, SeasonReview } from '../src/shared/api.ts';
 
 function freshApp() {
@@ -324,6 +325,98 @@ test('tree export reflects edits and import applies known nodes only', async () 
   }
 });
 
+test('custom trees can be built, extended and removed', async () => {
+  const { db, app } = freshApp();
+  try {
+    const created = await post(app, '/api/trees', {
+      name: 'Guitar',
+      domainId: 'social',
+      description: 'A hobby tree for guitar practice.',
+    });
+    assert.equal(created.status, 201);
+    const createdBody = (await created.json()) as {
+      tree: { id: string; name: string };
+      state: AppState;
+    };
+    const treeId = createdBody.tree.id;
+    assert.ok(treeId.startsWith('custom-guitar'));
+    assert.equal(createdBody.state.trees.length, 5);
+
+    const root = await post(app, `/api/trees/${treeId}/nodes`, {
+      title: 'Open chords',
+      tier: 0,
+      unit: 'sessions',
+      target: 6,
+      xpReward: 40,
+    });
+    assert.equal(root.status, 201);
+    const rootBody = (await root.json()) as { node: { id: string; treeId: string } };
+    assert.ok(rootBody.node.id.startsWith(`${treeId}.`));
+
+    const child = await post(app, `/api/trees/${treeId}/nodes`, {
+      title: 'Barre chords',
+      tier: 1,
+      target: 8,
+      prereqNodeId: rootBody.node.id,
+    });
+    assert.equal(child.status, 201);
+
+    const afterAdd = await getState(app);
+    const guitar = afterAdd.trees.find((tree) => tree.id === treeId);
+    assert.ok(guitar);
+    assert.equal(guitar.custom, true);
+    assert.equal(guitar.nodes.length, 2);
+    const barre = guitar.nodes.find((node) => node.title === 'Barre chords');
+    assert.deepEqual(barre?.unlockRule, { node: rootBody.node.id });
+    assert.ok(guitar.edges.some((edge) => edge.fromNode === rootBody.node.id));
+
+    const renamed = await app.request(`/api/trees/${treeId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Guitar & theory' }),
+    });
+    assert.equal(renamed.status, 200);
+    assert.equal(
+      ((await renamed.json()) as { state: AppState }).state.trees.find((tree) => tree.id === treeId)?.name,
+      'Guitar & theory',
+    );
+
+    const removedNode = await app.request(`/api/trees/${treeId}/nodes/${rootBody.node.id}`, {
+      method: 'DELETE',
+    });
+    assert.equal(removedNode.status, 200);
+    const afterNodeDelete = (await removedNode.json()) as { state: AppState };
+    const remaining = afterNodeDelete.state.trees.find((tree) => tree.id === treeId);
+    assert.equal(remaining?.nodes.length, 1);
+    assert.equal(remaining?.nodes[0]?.unlockRule, undefined);
+
+    const removedTree = await app.request(`/api/trees/${treeId}`, { method: 'DELETE' });
+    assert.equal(removedTree.status, 200);
+    const afterTreeDelete = (await removedTree.json()) as { removed: boolean; state: AppState };
+    assert.equal(afterTreeDelete.removed, true);
+    assert.equal(afterTreeDelete.state.trees.find((tree) => tree.id === treeId), undefined);
+  } finally {
+    db.close();
+  }
+});
+
+test('custom tree input is validated', async () => {
+  const { db, app } = freshApp();
+  try {
+    const badDomain = await post(app, '/api/trees', { name: 'Nope', domainId: 'astrology' });
+    assert.equal(badDomain.status, 400);
+
+    const emptyName = await post(app, '/api/trees', { name: '   ', domainId: 'social' });
+    assert.equal(emptyName.status, 400);
+
+    const deletedSeed = await app.request('/api/trees/combat', { method: 'DELETE' });
+    const deletedSeedBody = (await deletedSeed.json()) as { removed: boolean };
+    assert.equal(deletedSeedBody.removed, false);
+  } finally {
+    db.close();
+  }
+});
+
 test('season review aggregates the current season and stores a reflection note', async () => {
   const { db, app } = freshApp();
   try {
@@ -348,6 +441,148 @@ test('season review aggregates the current season and stores a reflection note',
 
     const after = (await (await app.request('/api/review')).json()) as SeasonReview;
     assert.equal(after.note, 'Protect the morning block.');
+  } finally {
+    db.close();
+  }
+});
+
+test('v1 ingestion accepts batches and is idempotent by event id', async () => {
+  const { db, app } = freshApp();
+  try {
+    const body = {
+      events: [
+        {
+          id: 'evt-1',
+          type: 'activity',
+          domain: 'mma',
+          duration_min: 45,
+          occurred_at: '2026-12-01T10:00:00+00:00',
+          source: 'cli',
+        },
+        {
+          id: 'evt-2',
+          type: 'activity',
+          domain: 'cyber',
+          duration_min: 30,
+          occurred_at: '2026-12-01T11:00:00+00:00',
+          source: 'cli',
+        },
+        { id: 'evt-3', type: 'sleep', source: 'health', hours: 7 },
+      ],
+    };
+
+    const first = await post(app, '/api/v1/events', body);
+    assert.equal(first.status, 201);
+    const firstBody = (await first.json()) as {
+      accepted: number;
+      duplicates: number;
+      inbox: number;
+      ids: string[];
+      inboxIds: string[];
+    };
+    assert.equal(firstBody.accepted, 2);
+    assert.equal(firstBody.duplicates, 0);
+    assert.equal(firstBody.inbox, 1);
+    assert.equal(firstBody.ids.length, 2);
+
+    const second = await post(app, '/api/v1/events', body);
+    const secondBody = (await second.json()) as { accepted: number; duplicates: number };
+    assert.equal(secondBody.accepted, 0);
+    assert.equal(secondBody.duplicates, 2);
+
+    const state = await getState(app);
+    assert.equal(state.activities.length, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test('v1 ingestion requires a bearer token once one exists', async () => {
+  const { db, app } = freshApp();
+  try {
+    const token = createApiToken(db, 'test-client');
+    const event = {
+      type: 'activity',
+      domain: 'mma',
+      duration_min: 30,
+      occurred_at: '2026-12-01T10:00:00+00:00',
+      id: 'auth-1',
+    };
+
+    const denied = await post(app, '/api/v1/events', event);
+    assert.equal(denied.status, 401);
+
+    const wrong = await app.request('/api/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer nope' },
+      body: JSON.stringify(event),
+    });
+    assert.equal(wrong.status, 401);
+
+    const allowed = await app.request('/api/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token.token}` },
+      body: JSON.stringify(event),
+    });
+    assert.equal(allowed.status, 201);
+
+    // The legacy local endpoint remains open for the browser UI.
+    const legacy = await post(app, '/api/events', {
+      type: 'activity',
+      domain: 'cyber',
+      duration_min: 20,
+      occurred_at: '2026-12-01T11:00:00+00:00',
+      id: 'legacy-1',
+    });
+    assert.equal(legacy.status, 201);
+  } finally {
+    db.close();
+  }
+});
+
+test('inbox events can be listed, resolved and replayed', async () => {
+  const { db, app } = freshApp();
+  try {
+    const validId = insertInboxEvent(db, {
+      source: 'cli',
+      type: 'activity',
+      payload: {
+        type: 'activity',
+        domain: 'mma',
+        duration_min: 40,
+        occurred_at: '2026-12-01T09:00:00+00:00',
+        id: 'parked-1',
+      },
+    });
+    const brokenId = insertInboxEvent(db, {
+      source: 'health',
+      type: 'sleep',
+      payload: { type: 'sleep', hours: 7 },
+    });
+
+    const list = await app.request('/api/inbox?status=pending');
+    assert.equal(list.status, 200);
+    const listBody = (await list.json()) as { events: Array<{ id: string; status: string }> };
+    assert.equal(listBody.events.length, 2);
+
+    const replay = await app.request(`/api/inbox/${validId}/replay`, { method: 'POST' });
+    assert.equal(replay.status, 200);
+    const replayBody = (await replay.json()) as { accepted: number; status: string };
+    assert.equal(replayBody.accepted, 1);
+    assert.equal(replayBody.status, 'processed');
+
+    const resolve = await post(app, `/api/inbox/${brokenId}/resolve`, { status: 'rejected' });
+    assert.equal(resolve.status, 200);
+
+    const after = await app.request('/api/inbox?status=all');
+    const afterBody = (await after.json()) as {
+      events: Array<{ id: string; status: string }>;
+    };
+    assert.equal(afterBody.events.find((event) => event.id === validId)?.status, 'processed');
+    assert.equal(afterBody.events.find((event) => event.id === brokenId)?.status, 'rejected');
+
+    const state = await getState(app);
+    assert.equal(state.activities.length, 1);
   } finally {
     db.close();
   }

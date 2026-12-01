@@ -178,7 +178,7 @@ export function Review({ season }: { season: Season }) {
                 <span style={{ width: `${tree.progress * 100}%`, background: tree.color }} />
               </div>
               <span className="review-bar-value">
-                {Math.round(tree.progress * 100)}%
+                {tree.rank.label} · {Math.round(tree.progress * 100)}%
                 <small>{tree.mastered}/{tree.total} mastered</small>
               </span>
             </div>

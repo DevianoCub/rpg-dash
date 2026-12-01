@@ -3,7 +3,7 @@ import { formatMinutes, formatXp } from '../format.ts';
 import { Heatmap, Radar } from '../components/Charts.tsx';
 
 export function Character({ state }: { state: AppState }) {
-  const { character, analytics } = state;
+  const { character, analytics, usage } = state;
   const maxMinutes = Math.max(1, ...analytics.timeLedger.map((row) => row.minutes));
 
   return (
@@ -11,7 +11,7 @@ export function Character({ state }: { state: AppState }) {
       <section className="panel radar-panel">
         <header className="panel-head">
           <h2>Shape</h2>
-          <span>{character.title}</span>
+          <span className="rank-chip">{character.rank.label} · {character.title}</span>
         </header>
         <Radar attributes={character.attributes} />
         <div className="character-facts">
@@ -34,7 +34,10 @@ export function Character({ state }: { state: AppState }) {
               <div className="attr-body">
                 <div className="attr-top">
                   <strong>{attribute.name}</strong>
-                  <span>{Math.round(attribute.score)}</span>
+                  <span>
+                    <span className="rank-mini">{attribute.rank.label}</span>
+                    {Math.round(attribute.score)}
+                  </span>
                 </div>
                 <div className="bar">
                   <span style={{ width: `${attribute.score}%` }} />
@@ -73,6 +76,46 @@ export function Character({ state }: { state: AppState }) {
           <div className="signal"><span>Balance</span><b>{Math.round(analytics.balance * 100)}%</b></div>
           <div className="signal"><span>Consistency</span><b>{Math.round(analytics.consistency * 100)}%</b></div>
         </div>
+      </section>
+
+      <section className="panel">
+        <header className="panel-head">
+          <h2>Screen time</h2>
+          <span>{formatMinutes(usage.totalMinutes)} · {usage.days}d</span>
+        </header>
+        {usage.totalMinutes === 0 ? (
+          <p className="empty">No app usage imported yet. Sync ActivityWatch to fill this in.</p>
+        ) : (
+          <>
+            <div className="usage-summary">
+              <div><span>Daily average</span><b>{formatMinutes(usage.dailyAverage)}</b></div>
+              <div><span>Active days</span><b>{usage.activeDays}</b></div>
+              <div><span>Apps seen</span><b>{usage.apps.length}</b></div>
+            </div>
+
+            <div className="usage-categories">
+              {usage.categories.slice(0, 5).map((category) => (
+                <div className="usage-category" key={category.category}>
+                  <span>{category.category}</span>
+                  <div className="bar">
+                    <span style={{ width: `${category.share * 100}%` }} />
+                  </div>
+                  <b>{Math.round(category.share * 100)}%</b>
+                </div>
+              ))}
+            </div>
+
+            <div className="usage-apps">
+              {usage.apps.slice(0, 6).map((app) => (
+                <div className="usage-app" key={app.app}>
+                  <span className="usage-app-name">{app.app}</span>
+                  <span className={`usage-tag usage-${app.category}`}>{app.category}</span>
+                  <span className="usage-app-min">{formatMinutes(app.minutes)}</span>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </section>
 
       <section className="panel">

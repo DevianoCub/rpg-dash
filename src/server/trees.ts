@@ -7,14 +7,16 @@ import type {
   UnlockRule,
 } from '../core/types.ts';
 import { ATTRIBUTE_IDS } from '../core/types.ts';
-import { TREES, TREE_MAP, type TreeDefinition } from '../data/trees/index.ts';
+import { TREES, type TreeDefinition } from '../data/trees/index.ts';
 import { deriveEdges } from '../data/trees/edges.ts';
 import { deleteTreeOverride, listTreeOverrides, setTreeOverride } from '../db/store.ts';
+import { listCustomTreeDefinitions } from './customTrees.ts';
 
 export interface EffectiveTree {
   tree: SkillTree;
   nodes: SkillNode[];
   edges: SkillEdge[];
+  custom: boolean;
 }
 
 export interface EffectiveTrees {
@@ -44,18 +46,27 @@ export const PATCHABLE_FIELDS = [
   'tags',
 ] as const;
 
+export function loadBaseTrees(db: DatabaseSync): TreeDefinition[] {
+  return [...TREES, ...listCustomTreeDefinitions(db)];
+}
+
 export function loadEffectiveTrees(db: DatabaseSync): EffectiveTrees {
   const overrides = new Map(listTreeOverrides(db).map((entry) => [entry.nodeId, entry]));
   const customized = new Set<string>();
 
-  const trees = TREES.map((definition) => {
+  const trees = loadBaseTrees(db).map((definition) => {
     const nodes = definition.nodes.map((node) => {
       const override = overrides.get(node.id);
       if (!override || override.treeId !== node.treeId) return node;
       customized.add(node.id);
       return applyNodePatch(node, override.patch);
     });
-    return { tree: definition.tree, nodes, edges: deriveEdges(nodes) };
+    return {
+      tree: definition.tree,
+      nodes,
+      edges: deriveEdges(nodes),
+      custom: definition.custom ?? false,
+    };
   });
 
   const nodes = trees.flatMap((entry) => entry.nodes);
@@ -67,8 +78,8 @@ export function loadEffectiveTrees(db: DatabaseSync): EffectiveTrees {
   };
 }
 
-export function getTreeDefinition(treeId: string): TreeDefinition | undefined {
-  return TREE_MAP.get(treeId);
+export function getTreeDefinition(db: DatabaseSync, treeId: string): TreeDefinition | undefined {
+  return loadBaseTrees(db).find((entry) => entry.tree.id === treeId);
 }
 
 /**
@@ -164,7 +175,7 @@ export function updateNodeOverride(
   nodeId: string,
   patch: Record<string, unknown>,
 ): SkillNode {
-  const definition = getTreeDefinition(treeId);
+  const definition = getTreeDefinition(db, treeId);
   if (!definition) throw new Error(`Unknown tree: ${treeId}`);
 
   const base = definition.nodes.find((node) => node.id === nodeId);
@@ -182,7 +193,7 @@ export function updateNodeOverride(
 }
 
 export function resetNodeOverride(db: DatabaseSync, treeId: string, nodeId: string): boolean {
-  const definition = getTreeDefinition(treeId);
+  const definition = getTreeDefinition(db, treeId);
   if (!definition) throw new Error(`Unknown tree: ${treeId}`);
   if (!definition.nodes.some((node) => node.id === nodeId)) throw new Error(`Unknown node: ${nodeId}`);
   return deleteTreeOverride(db, nodeId);
@@ -215,7 +226,7 @@ export function importTree(
   treeId: string,
   payload: unknown,
 ): { updated: number; reset: number; skipped: number } {
-  const definition = getTreeDefinition(treeId);
+  const definition = getTreeDefinition(db, treeId);
   if (!definition) throw new Error(`Unknown tree: ${treeId}`);
 
   const input = Array.isArray(payload) ? payload : isRecord(payload) ? payload.nodes : undefined;
