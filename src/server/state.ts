@@ -13,7 +13,13 @@ import { overallRank, rankFromScore, treeRank } from '../core/rank.ts';
 import { buildSuggestions } from './suggestions.ts';
 import { buildUsageReport } from './usage.ts';
 import { addDays, dayRange, isDayKey, todayKey } from '../core/time.ts';
-import { getSetting, listActivities, listAllQuestCompletions, listQuestCompletions } from '../db/store.ts';
+import {
+  countInboxEvents,
+  getSetting,
+  listActivities,
+  listAllQuestCompletions,
+  listQuestCompletions,
+} from '../db/store.ts';
 
 const WINDOW_DAYS = 28;
 
@@ -222,6 +228,7 @@ export function buildAppState(db: DatabaseSync, requestedDay?: string): AppState
     trees,
     suggestions,
     usage,
+    inboxPending: countInboxEvents(db),
     analytics: {
       focusRatio: focusRatio(windowMinutes, CURRENT_SEASON.focusDomains),
       balance: balanceIndex(windowMinutes),

@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import type { Context } from 'hono';
+import { getConnInfo } from '@hono/node-server/conninfo';
 import type { DatabaseSync } from 'node:sqlite';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { newActivity } from '../core/activity.ts';
@@ -17,8 +19,19 @@ import {
   setSetting,
   uncompleteQuest,
 } from '../db/store.ts';
+import {
+  clearSessionCookie,
+  createLoginThrottle,
+  createSessionValue,
+  hasValidSession,
+  passwordMatches,
+  resolveAuthConfig,
+  sessionCookie,
+  type AuthOverrides,
+} from './auth.ts';
+import { isImportSource, listImportSources, runImportSource } from './imports.ts';
 import { ingestBatch, ingestEvent, replayInboxEvent } from './ingest.ts';
-import { hasActiveTokens, verifyApiToken } from './tokens.ts';
+import { createApiToken, hasActiveTokens, listApiTokens, revokeApiToken, verifyApiToken } from './tokens.ts';
 import { buildAppState } from './state.ts';
 import { buildSeasonReview } from './review.ts';
 import { buildUsageReport } from './usage.ts';
@@ -44,17 +57,42 @@ const SOURCES: ReadonlySet<string> = new Set([
   'import',
 ]);
 
-export function createApp(db: DatabaseSync): Hono {
+const INBOX_STATUSES: ReadonlySet<string> = new Set([
+  'pending',
+  'all',
+  'processed',
+  'rejected',
+  'duplicate',
+]);
+
+export function createApp(db: DatabaseSync, authOverrides: AuthOverrides = {}): Hono {
   const app = new Hono();
+  const auth = resolveAuthConfig(authOverrides);
+  const throttle = createLoginThrottle();
 
   app.use('/api/*', async (c, next) => {
-    await next();
     c.header('Access-Control-Allow-Origin', '*');
-    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
+    c.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-API-Token, Idempotency-Key');
     c.header('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS');
-  });
 
-  app.options('/api/*', (c) => c.body(null, 204));
+    if (c.req.method === 'OPTIONS') return c.body(null, 204);
+
+    const path = new URL(c.req.url).pathname;
+    if (isPublicApiPath(path)) return next();
+
+    if (path === '/api/v1/events') {
+      const required = Boolean(auth.password) || hasActiveTokens(db);
+      if (required && !verifyBearer(c, db)) {
+        return c.json({ error: 'Unauthorized: send a valid bearer token' }, 401);
+      }
+      return next();
+    }
+
+    if (auth.password && !hasValidSession(c, auth)) {
+      return c.json({ error: 'Unauthorized. Sign in first.' }, 401);
+    }
+    return next();
+  });
 
   app.onError((error, c) => {
     console.error('[api]', error);
@@ -62,6 +100,38 @@ export function createApp(db: DatabaseSync): Hono {
   });
 
   app.get('/api/health', (c) => c.json({ ok: true, today: todayKey() }));
+
+  app.get('/api/auth/status', (c) =>
+    c.json({
+      required: Boolean(auth.password),
+      authenticated: !auth.password || hasValidSession(c, auth),
+    }),
+  );
+
+  app.post('/api/auth/login', async (c) => {
+    if (!auth.password) return c.json({ ok: true, required: false });
+
+    const key = clientKey(c);
+    if (!throttle.allowed(key)) {
+      return c.json({ error: 'Too many attempts. Try again later.' }, 429);
+    }
+
+    const body = await readJson(c.req.raw);
+    const password = typeof body?.password === 'string' ? body.password : '';
+    if (!passwordMatches(password, auth)) {
+      throttle.fail(key);
+      return c.json({ error: 'Wrong password' }, 401);
+    }
+
+    throttle.reset(key);
+    c.header('Set-Cookie', sessionCookie(auth, createSessionValue(auth)));
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/auth/logout', (c) => {
+    c.header('Set-Cookie', clearSessionCookie(auth));
+    return c.json({ ok: true });
+  });
 
   app.get('/api/state', (c) => {
     const day = c.req.query('day');
@@ -171,21 +241,9 @@ export function createApp(db: DatabaseSync): Hono {
 
   /**
    * v1 batch ingestion for local clients. Accepts a single event, an array,
-   * or `{ events: [...] }`. If at least one API token exists, a bearer token
-   * is required; on a fresh install the local hub stays open.
+   * or `{ events: [...] }`. A bearer token is required once one exists, and
+   * always when the hub itself is password-protected.
    */
-  app.use('/api/v1/events', async (c, next) => {
-    if (hasActiveTokens(db)) {
-      const header = c.req.header('authorization') ?? '';
-      const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
-      const token = bearer || (c.req.header('x-api-token') ?? '');
-      if (!token || !verifyApiToken(db, token)) {
-        return c.json({ error: 'Unauthorized: send a valid bearer token' }, 401);
-      }
-    }
-    await next();
-  });
-
   app.post('/api/v1/events', async (c) => {
     let raw: unknown;
     try {
@@ -209,13 +267,12 @@ export function createApp(db: DatabaseSync): Hono {
 
   app.get('/api/inbox', (c) => {
     const status = c.req.query('status') ?? 'pending';
-    const limit = Number(c.req.query('limit') ?? 50);
-    return c.json({
-      events: listInboxEvents(db, {
-        status,
-        limit: Number.isFinite(limit) ? limit : 50,
-      }),
-    });
+    if (!INBOX_STATUSES.has(status)) {
+      return c.json({ error: 'status must be pending, all, processed, rejected or duplicate' }, 400);
+    }
+    const rawLimit = Number(c.req.query('limit') ?? 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, Math.trunc(rawLimit))) : 50;
+    return c.json({ events: listInboxEvents(db, { status, limit }) });
   });
 
   app.post('/api/inbox/:id/resolve', async (c) => {
@@ -238,6 +295,58 @@ export function createApp(db: DatabaseSync): Hono {
   app.get('/api/export', (c) => {
     c.header('Content-Disposition', `attachment; filename="life-rpg-${todayKey()}.json"`);
     return c.json(exportAll(db));
+  });
+
+  app.get('/api/import/sources', (c) => c.json({ sources: listImportSources() }));
+
+  app.post('/api/import/:source', async (c) => {
+    const source = c.req.param('source');
+    if (!isImportSource(source)) return c.json({ error: `Unknown import source: ${source}` }, 400);
+
+    const body = (await readJson(c.req.raw)) ?? {};
+    const days = body.days === undefined ? undefined : Number(body.days);
+    if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 3650)) {
+      return c.json({ error: 'days must be an integer between 1 and 3650' }, 400);
+    }
+
+    const fromDay = typeof body.fromDay === 'string' ? body.fromDay : undefined;
+    const toDay = typeof body.toDay === 'string' ? body.toDay : undefined;
+    if (fromDay && !isDayKey(fromDay)) return c.json({ error: 'fromDay must be YYYY-MM-DD' }, 400);
+    if (toDay && !isDayKey(toDay)) return c.json({ error: 'toDay must be YYYY-MM-DD' }, 400);
+
+    const baseUrl = typeof body.baseUrl === 'string' && body.baseUrl.trim() ? body.baseUrl.trim() : undefined;
+
+    try {
+      const result = await runImportSource(db, source, {
+        ...(days !== undefined ? { days } : {}),
+        ...(fromDay ? { fromDay } : {}),
+        ...(toDay ? { toDay } : {}),
+        ...(baseUrl ? { baseUrl } : {}),
+      });
+      return c.json({ source, result, state: buildAppState(db, todayKey()) });
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Import failed' }, 400);
+    }
+  });
+
+  app.get('/api/tokens', (c) => c.json({ tokens: listApiTokens(db) }));
+
+  app.post('/api/tokens', async (c) => {
+    const body = await readJson(c.req.raw);
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    if (!name) return c.json({ error: 'Token name is required' }, 400);
+
+    try {
+      return c.json(createApiToken(db, name), 201);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Could not create token' }, 400);
+    }
+  });
+
+  app.delete('/api/tokens/:id', (c) => {
+    const revoked = revokeApiToken(db, c.req.param('id'));
+    if (!revoked) return c.json({ error: 'Token not found' }, 404);
+    return c.json({ revoked: true });
   });
 
   app.post('/api/trees', async (c) => {
@@ -438,4 +547,34 @@ function toMetrics(value: unknown): Record<string, number | string | boolean> | 
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const PUBLIC_API_PATHS: ReadonlySet<string> = new Set([
+  '/api/health',
+  '/api/auth/status',
+  '/api/auth/login',
+  '/api/auth/logout',
+]);
+
+function isPublicApiPath(path: string): boolean {
+  return PUBLIC_API_PATHS.has(path);
+}
+
+/** Throttle key: the real socket address, never a spoofable header. */
+function clientKey(c: Context): string {
+  try {
+    return getConnInfo(c).remote.address ?? 'local';
+  } catch {
+    return 'local';
+  }
+}
+
+function verifyBearer(
+  c: { req: { header(name: string): string | undefined } },
+  db: DatabaseSync,
+): boolean {
+  const header = c.req.header('authorization') ?? '';
+  const bearer = header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+  const token = bearer || (c.req.header('x-api-token') ?? '');
+  return Boolean(token) && Boolean(verifyApiToken(db, token));
 }

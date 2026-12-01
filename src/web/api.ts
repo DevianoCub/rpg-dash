@@ -1,5 +1,28 @@
-import type { AppState, LogActivityInput, SeasonReview, TreeNodePatch } from '../shared/api.ts';
+import type {
+  ApiTokenView,
+  AppState,
+  AuthStatusView,
+  CreatedApiTokenView,
+  ImportResultView,
+  ImportSourceId,
+  ImportSourceView,
+  InboxEventView,
+  InboxStatus,
+  LogActivityInput,
+  SeasonReview,
+  TreeNodePatch,
+} from '../shared/api.ts';
 import type { EvidenceKind, NodeKind, NodeUnit, SkillNode, SkillTree } from '../core/types.ts';
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
 
 export interface NewTreeInput {
   name: string;
@@ -38,7 +61,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const data = text ? (JSON.parse(text) as { error?: string }) : null;
 
   if (!response.ok) {
-    throw new Error(data?.error ?? `Request failed (${response.status})`);
+    throw new ApiError(data?.error ?? `Request failed (${response.status})`, response.status);
   }
   return data as T;
 }
@@ -141,6 +164,66 @@ export const api = {
     return request<{ saved: boolean; note: string }>('/api/review/note', {
       method: 'PUT',
       body: JSON.stringify({ seasonId, note }),
+    });
+  },
+  authStatus(): Promise<AuthStatusView> {
+    return request<AuthStatusView>('/api/auth/status');
+  },
+  login(password: string): Promise<{ ok: boolean; required?: boolean }> {
+    return request<{ ok: boolean; required?: boolean }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+  logout(): Promise<{ ok: boolean }> {
+    return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+  },
+  importSources(): Promise<{ sources: ImportSourceView[] }> {
+    return request<{ sources: ImportSourceView[] }>('/api/import/sources');
+  },
+  runImport(
+    source: ImportSourceId,
+    options: { days?: number; fromDay?: string; toDay?: string; baseUrl?: string } = {},
+  ): Promise<ImportResultView> {
+    return request<ImportResultView>(`/api/import/${encodeURIComponent(source)}`, {
+      method: 'POST',
+      body: JSON.stringify(options),
+    });
+  },
+  inbox(status: InboxStatus | 'all' = 'pending'): Promise<{ events: InboxEventView[] }> {
+    return request<{ events: InboxEventView[] }>(
+      `/api/inbox?status=${encodeURIComponent(status)}`,
+    );
+  },
+  resolveInbox(id: string, status: InboxStatus): Promise<{ updated: boolean; status: string }> {
+    return request<{ updated: boolean; status: string }>(
+      `/api/inbox/${encodeURIComponent(id)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      },
+    );
+  },
+  replayInbox(
+    id: string,
+  ): Promise<{ status: string; accepted: number; duplicates: number; inbox: number; eventId: string }> {
+    return request<{ status: string; accepted: number; duplicates: number; inbox: number; eventId: string }>(
+      `/api/inbox/${encodeURIComponent(id)}/replay`,
+      { method: 'POST' },
+    );
+  },
+  tokens(): Promise<{ tokens: ApiTokenView[] }> {
+    return request<{ tokens: ApiTokenView[] }>('/api/tokens');
+  },
+  createToken(name: string): Promise<CreatedApiTokenView> {
+    return request<CreatedApiTokenView>('/api/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  },
+  revokeToken(id: string): Promise<{ revoked: boolean }> {
+    return request<{ revoked: boolean }>(`/api/tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     });
   },
 };

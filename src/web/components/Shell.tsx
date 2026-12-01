@@ -2,13 +2,14 @@ import type { ReactNode } from 'react';
 import type { AppState } from '../../shared/api.ts';
 import { formatDay, formatXp } from '../format.ts';
 
-export type Tab = 'today' | 'character' | 'tree' | 'review';
+export type Tab = 'today' | 'character' | 'tree' | 'review' | 'data';
 
 const TABS: Array<{ id: Tab; label: string; glyph: string }> = [
   { id: 'today', label: 'Today', glyph: '◆' },
   { id: 'character', label: 'Character', glyph: '◈' },
   { id: 'tree', label: 'Skill tree', glyph: '⬡' },
   { id: 'review', label: 'Review', glyph: '✦' },
+  { id: 'data', label: 'Data', glyph: '▤' },
 ];
 
 interface ShellProps {
@@ -19,10 +20,21 @@ interface ShellProps {
   error: string | null;
   onDismissError: () => void;
   onRefresh: () => void;
+  onLogout?: () => void;
   children: ReactNode;
 }
 
-export function Shell({ state, tab, onTab, busy, error, onDismissError, onRefresh, children }: ShellProps) {
+export function Shell({
+  state,
+  tab,
+  onTab,
+  busy,
+  error,
+  onDismissError,
+  onRefresh,
+  onLogout,
+  children,
+}: ShellProps) {
   const character = state.character;
 
   return (
@@ -104,6 +116,11 @@ export function Shell({ state, tab, onTab, busy, error, onDismissError, onRefres
             <button type="button" className="btn btn-ghost" onClick={onRefresh} disabled={busy}>
               {busy ? 'Syncing…' : 'Refresh'}
             </button>
+            {onLogout && (
+              <button type="button" className="btn btn-ghost" onClick={onLogout} disabled={busy}>
+                Log out
+              </button>
+            )}
           </div>
         </header>
 

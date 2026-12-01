@@ -254,6 +254,56 @@ export interface UsageReport {
   sources: string[];
 }
 
+export type InboxStatus = 'pending' | 'processed' | 'rejected' | 'duplicate';
+
+export interface InboxEventView {
+  id: string;
+  receivedAt: string;
+  source: string;
+  sourceRef?: string;
+  type: string;
+  payload: unknown;
+  status: string;
+  error?: string;
+  processedAt?: string;
+}
+
+export type ImportSourceId = 'wakatime' | 'github' | 'htb' | 'activitywatch';
+
+export interface ImportSourceView {
+  id: ImportSourceId;
+  label: string;
+  description: string;
+  configured: boolean;
+  requires: string[];
+  defaultDays: number;
+}
+
+export interface ImportResultView {
+  source: ImportSourceId;
+  result: Record<string, number>;
+  state: AppState;
+}
+
+export interface ApiTokenView {
+  id: string;
+  name: string;
+  scopes: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+}
+
+export interface CreatedApiTokenView extends ApiTokenView {
+  /** Plaintext token. Returned once at creation, never stored. */
+  token: string;
+}
+
+export interface AuthStatusView {
+  required: boolean;
+  authenticated: boolean;
+}
+
 export interface TreeExport {
   format: 'life-rpg-tree';
   version: number;
@@ -301,6 +351,7 @@ export interface AppState {
   trees: TreeView[];
   suggestions: SuggestionView[];
   usage: UsageReport;
+  inboxPending: number;
   analytics: AnalyticsView;
   nextUnlocks: Array<{
     id: string;

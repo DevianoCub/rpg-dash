@@ -13,6 +13,7 @@
     "dev:web": "vite",
     "build": "vite build",
     "start": "NODE_ENV=production node src/server/index.ts",
+    "start:lan": "HOST=0.0.0.0 NODE_ENV=production node src/server/index.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",

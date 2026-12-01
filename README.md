@@ -10,16 +10,18 @@ tracked passively and never punished.
 
 ## Status
 
-Phase D is complete: importers, screen-time reports, explainable suggestions, custom trees,
-a deep rank ladder and a batch ingestion API all run against the same local SQLite database.
+Phase D is complete, plus the polish pass: a **Data** tab (imports, inbox, backup, API
+tokens) and password-protected LAN access that lets a second laptop use the same hub
+through a normal browser. Everything still runs against one local SQLite database.
 
 ```
 npm install
 npm run dev       # hub on :3000 + UI on :5173
-npm test          # 94 tests
+npm test          # 100 tests
 npm run typecheck
 npm run build     # production bundle in dist/
 npm start         # one process: API + static UI on :3000
+npm run start:lan # same, bound to 0.0.0.0 (needs RPG_PASSWORD)
 npm run rpg -- today   # local CLI against data/rpg.db
 ```
 
@@ -81,11 +83,54 @@ depend on it.
 | Ingestion v1 | `src/server/ingest.ts`, `src/server/app.ts` | Batch `POST /api/v1/events`, idempotency by event id, token auth, inbox list/replay |
 | CLI | `src/cli.ts` | `log`, `today`, `review`, `tree`, `usage`, `import`, `token`, `inbox`, `export` |
 
+## What the D+ polish contains
+
+| Area | File | What it does |
+|---|---|---|
+| Auth | `src/server/auth.ts` | HMAC-signed session cookie, login throttle, constant-time password check, LAN bind guard |
+| LAN server | `src/server/index.ts` | Refuses non-loopback without `RPG_PASSWORD`, prints reachable LAN URLs and auth mode |
+| Imports UI | `src/server/imports.ts`, `src/web/pages/Data.tsx` | Env-aware source list and one-click sync with a day range |
+| Inbox UI | `src/web/pages/Data.tsx` | Status filters, replay/reject, pending count from `AppState` |
+| Backup | `src/web/pages/Data.tsx` | Download the full JSON export |
+| Tokens UI | `src/web/pages/Data.tsx` | Create a token once, list, revoke |
+| Login | `src/web/pages/Login.tsx`, `src/web/App.tsx` | Password gate, 401 bootstrap and logout |
+
+### LAN access
+
+By default the hub binds `127.0.0.1` and needs no password. To use it from a second
+laptop on the same network:
+
+```bash
+RPG_PASSWORD='something long' npm run start:lan
+```
+
+The server prints the URLs it can be reached on. Open one of them on the other laptop.
+On first load it asks for the password and keeps a signed `HttpOnly`, `SameSite=Lax`
+session cookie for 30 days. The password is never stored in the browser, the database
+or an API response.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST` | `127.0.0.1` | Bind address. Non-loopback values are refused without a password. |
+| `PORT` | `3000` | Port for the API and static UI. |
+| `RPG_DB` | `data/rpg.db` | SQLite file shared by the hub and the CLI. |
+| `RPG_PASSWORD` | unset | Required for LAN. Protects the browser UI and v1 ingestion. |
+| `RPG_AUTH_SECRET` | derived from password | Optional explicit signing secret for session cookies. |
+
+- The hub refuses to start on `0.0.0.0`, `192.168.x.x` or any other non-loopback host
+  unless `RPG_PASSWORD` is set, so a LAN hub cannot be open by accident.
+- Login attempts are throttled to 8 tries per 10 minutes per client.
+- Plain LAN HTTP is not a secure context, so the service worker / PWA install only works
+  on the host through `localhost`. The second laptop uses the same UI in a normal browser
+  tab; no install, no Tailscale, no cloud.
+- One hub means one SQLite database. Both laptops read and write the same data; there is
+  no background sync or merge engine.
+
 ### Using it
 
-Open `http://127.0.0.1:5173` during development. The hub listens on `127.0.0.1:3000` only.
-The browser-facing API has no auth; only `/api/v1/events` can require a bearer token. Do not
-expose the hub without a proxy and authentication in front.
+Open `http://127.0.0.1:5173` during development, or the printed LAN URL on the second
+laptop. The browser-facing API is protected by the session cookie whenever `RPG_PASSWORD`
+is set; `/api/health` and the auth endpoints stay public so the login screen can load.
 
 - **Today** — the keystone quest plus two extras, one-tap complete/undo, reroll, quick log,
   today's entries, **What next** suggestions, next unlocks and 28-day signals.
@@ -110,6 +155,10 @@ expose the hub without a proxy and authentication in front.
 - **Review** — the current season at a glance: XP and sessions, active days and consistency,
   longest streak, weekly XP bars, where XP came from, attribute movement, per-tree rank and
   progress, and a reflection note stored with the season.
+- **Data** — run the account importers (WakaTime, GitHub, Hack The Box, ActivityWatch) with a
+  day range, review and replay the inbox, download a full JSON export, and manage API tokens.
+  Import credentials are read from the host environment; the Data tab only shows which
+  variables each source needs and whether they are set.
 - Logging takes the domain, minutes, intensity and an optional note. Logging against a node
   is optional; a session still counts for XP without it.
 - Clicking **Log a 60 min session** in the tree prefills the quick log on Today.
@@ -140,7 +189,10 @@ does not duplicate activities.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/health` | Liveness and the current day key |
+| `GET` | `/api/health` | Liveness and the current day key (public) |
+| `GET` | `/api/auth/status` | Whether a password is required and whether this session is valid (public) |
+| `POST` | `/api/auth/login` | Exchange the hub password for a 30-day session cookie (public) |
+| `POST` | `/api/auth/logout` | Clear the session cookie (public) |
 | `GET` | `/api/state?day=YYYY-MM-DD` | Full view model for a day (default: today) |
 | `POST` | `/api/activities` | Log one activity |
 | `DELETE` | `/api/activities/:id` | Delete an activity and recompute XP |
@@ -165,15 +217,21 @@ does not duplicate activities.
 | `GET` | `/api/review?season=s1` | Season review aggregates and the stored reflection note |
 | `PUT` | `/api/review/note` | Save the season reflection note |
 | `GET` | `/api/export` | Download activities, quests and settings as JSON |
+| `GET` | `/api/import/sources` | List importers and whether their env vars are configured |
+| `POST` | `/api/import/:source` | Run one importer (`wakatime`, `github`, `htb`, `activitywatch`) |
+| `GET` | `/api/tokens` | List API tokens (hashes only, never plaintext) |
+| `POST` | `/api/tokens` | Create a token; the plaintext is returned once |
+| `DELETE` | `/api/tokens/:id` | Revoke a token |
 
 Activity imports are idempotent through `UNIQUE(source, source_ref)`. Events carry their own
 `id` (or `sourceRef`), which becomes the idempotency key. An event with an unknown `type` or
 a malformed payload is parked in the inbox with a `202` instead of being dropped.
 
-`/api/v1/events` is open on a fresh install. Once you create a token with
-`npm run rpg -- token create`, every v1 request must send `Authorization: Bearer <token>`
-(or `X-API-Token`). The browser-facing `/api/events` stays open because it only listens on
-`127.0.0.1`.
+`/api/v1/events` is open on a fresh loopback install. Once you create a token with
+`npm run rpg -- token create` (or from the Data tab), every v1 request must send
+`Authorization: Bearer <token>` (or `X-API-Token`). If `RPG_PASSWORD` is set, v1 ingestion
+always requires a bearer token, even when the browser has a valid session. The other
+browser-facing routes require the session cookie only when a password is configured.
 
 
 ## The formulas
@@ -283,9 +341,11 @@ switching the scripts to `bun` is a one-line change per script.
 ## Local data
 
 The SQLite database lives at `data/rpg.db` (`RPG_DB` overrides it) and is ignored by git.
-Use **Export JSON** at `/api/export` for backups or for moving the campaign to another
-machine. Activities are the source of truth: deleting one or changing a formula only
-recomputes derived values, it never rewrites history silently.
+Use **Download full export** on the **Data** tab (or `/api/export`) for backups or for moving
+the campaign to another machine. Restore stays manual on purpose: stop the hub, put the
+database or the exported JSON back, start the hub. Activities are the source of truth:
+deleting one or changing a formula only recomputes derived values, it never rewrites
+history silently.
 
 ## Roadmap
 
@@ -295,5 +355,6 @@ recomputes derived values, it never rewrites history silently.
 | B ✅ | Hub (HTTP API) + PWA shell + manual logging + daily quests + combat tree UI |
 | C ✅ | More trees (cyber, programming, reading), season review, node editing + JSON import/export |
 | D ✅ | Importers, screen-time report, suggestions, custom trees, deep ranks, CLI, v1 batch ingestion + tokens + inbox |
-| E | Analytics and correlations, weekly report, export/import UI, inbox UI |
-| F | Telegram bot, background sync, LAN/Tailscale access with authentication |
+| D+ ✅ | Data tab (imports, inbox, backup, tokens), password-protected LAN access, login screen |
+| E | Analytics and correlations, weekly report |
+| F | Telegram bot, background sync, phone ingestion |

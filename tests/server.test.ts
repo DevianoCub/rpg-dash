@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server/app.ts';
+import { assertCanBind, isLoopbackHost, resolveAuthConfig } from '../src/server/auth.ts';
 import { insertInboxEvent, openStore } from '../src/db/store.ts';
 import { createApiToken } from '../src/server/tokens.ts';
 import type { AppState, SeasonReview } from '../src/shared/api.ts';
 
 function freshApp() {
   const db = openStore(':memory:');
-  return { db, app: createApp(db) };
+  // Tests are deterministic even if the developer has RPG_PASSWORD exported.
+  return { db, app: createApp(db, { password: '' }) };
 }
 
 async function getState(app: ReturnType<typeof createApp>): Promise<AppState> {
@@ -583,6 +585,174 @@ test('inbox events can be listed, resolved and replayed', async () => {
 
     const state = await getState(app);
     assert.equal(state.activities.length, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test('LAN binding is refused without a password', () => {
+  const open = resolveAuthConfig({ password: '' });
+  assert.equal(isLoopbackHost('127.0.0.1'), true);
+  assert.equal(isLoopbackHost('::1'), true);
+  assert.equal(isLoopbackHost('192.168.1.10'), false);
+  assert.throws(() => assertCanBind('0.0.0.0', open), /RPG_PASSWORD/);
+
+  const guarded = resolveAuthConfig({ password: 'hunter2' });
+  assert.doesNotThrow(() => assertCanBind('0.0.0.0', guarded));
+  assert.doesNotThrow(() => assertCanBind('127.0.0.1', open));
+});
+
+test('a password protects every API route and v1 ingestion', async () => {
+  const db = openStore(':memory:');
+  const app = createApp(db, { password: 'hunter2', secret: 'test-secret' });
+  try {
+    const health = await app.request('/api/health');
+    assert.equal(health.status, 200);
+
+    const status = await app.request('/api/auth/status');
+    assert.deepEqual(await status.json(), { required: true, authenticated: false });
+
+    const denied = await app.request('/api/state');
+    assert.equal(denied.status, 401);
+
+    const wrong = await post(app, '/api/auth/login', { password: 'nope' });
+    assert.equal(wrong.status, 401);
+
+    const login = await post(app, '/api/auth/login', { password: 'hunter2' });
+    assert.equal(login.status, 200);
+    const setCookie = login.headers.get('set-cookie');
+    assert.ok(setCookie);
+    const cookie = setCookie.split(';')[0]!;
+
+    const allowed = await app.request('/api/state', { headers: { cookie } });
+    assert.equal(allowed.status, 200);
+
+    const authedStatus = await app.request('/api/auth/status', { headers: { cookie } });
+    assert.deepEqual(await authedStatus.json(), { required: true, authenticated: true });
+
+    // With the hub protected, v1 ingestion needs its own bearer token even
+    // when the browser has a valid session.
+    const event = {
+      type: 'activity',
+      domain: 'mma',
+      duration_min: 10,
+      occurred_at: '2026-12-01T10:00:00+00:00',
+      id: 'auth-v1',
+    };
+    const blocked = await app.request('/api/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify(event),
+    });
+    assert.equal(blocked.status, 401);
+
+    const created = await app.request('/api/tokens', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'script' }),
+    });
+    assert.equal(created.status, 201);
+    const token = (await created.json()) as { token: string };
+    assert.match(token.token, /^rpg_/);
+
+    const accepted = await app.request('/api/v1/events', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token.token}` },
+      body: JSON.stringify(event),
+    });
+    assert.equal(accepted.status, 201);
+
+    const logout = await app.request('/api/auth/logout', { method: 'POST' });
+    assert.equal(logout.status, 200);
+    assert.match(logout.headers.get('set-cookie') ?? '', /Max-Age=0/);
+  } finally {
+    db.close();
+  }
+});
+
+test('API tokens can be listed and revoked', async () => {
+  const { db, app } = freshApp();
+  try {
+    const created = await post(app, '/api/tokens', { name: 'laptop' });
+    assert.equal(created.status, 201);
+    const token = (await created.json()) as { id: string; name: string; token: string };
+    assert.equal(token.name, 'laptop');
+    assert.match(token.token, /^rpg_/);
+
+    const list = await app.request('/api/tokens');
+    const listBody = (await list.json()) as { tokens: Array<{ id: string; name: string }> };
+    assert.equal(listBody.tokens.length, 1);
+    assert.equal(listBody.tokens[0]?.name, 'laptop');
+
+    const revoked = await app.request(`/api/tokens/${token.id}`, { method: 'DELETE' });
+    assert.equal(revoked.status, 200);
+
+    const after = (await (await app.request('/api/tokens')).json()) as {
+      tokens: Array<{ id: string; revokedAt?: string }>;
+    };
+    assert.ok(after.tokens.find((entry) => entry.id === token.id)?.revokedAt);
+  } finally {
+    db.close();
+  }
+});
+
+test('import sources are listed and input is validated', async () => {
+  const { db, app } = freshApp();
+  try {
+    const response = await app.request('/api/import/sources');
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { sources: Array<{ id: string }> };
+    assert.deepEqual(
+      body.sources.map((source) => source.id),
+      ['wakatime', 'github', 'htb', 'activitywatch'],
+    );
+
+    const unknown = await post(app, '/api/import/nope', {});
+    assert.equal(unknown.status, 400);
+
+    const badDays = await post(app, '/api/import/wakatime', { days: 0 });
+    assert.equal(badDays.status, 400);
+
+    const badDay = await post(app, '/api/import/wakatime', { fromDay: 'yesterday' });
+    assert.equal(badDay.status, 400);
+  } finally {
+    db.close();
+  }
+});
+
+test('state reports how many inbox events are waiting', async () => {
+  const { db, app } = freshApp();
+  try {
+    const id = insertInboxEvent(db, {
+      source: 'health',
+      type: 'sleep',
+      payload: { type: 'sleep', hours: 7 },
+    });
+
+    const before = await getState(app);
+    assert.equal(before.inboxPending, 1);
+
+    const resolved = await post(app, `/api/inbox/${id}/resolve`, { status: 'rejected' });
+    assert.equal(resolved.status, 200);
+
+    const after = await getState(app);
+    assert.equal(after.inboxPending, 0);
+  } finally {
+    db.close();
+  }
+});
+
+test('login throttles repeated wrong passwords', async () => {
+  const db = openStore(':memory:');
+  const app = createApp(db, { password: 'hunter2', secret: 'test-secret' });
+  try {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const response = await post(app, '/api/auth/login', { password: 'wrong' });
+      assert.equal(response.status, 401);
+    }
+
+    const blocked = await post(app, '/api/auth/login', { password: 'hunter2' });
+    assert.equal(blocked.status, 429);
   } finally {
     db.close();
   }

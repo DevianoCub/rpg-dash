@@ -298,6 +298,13 @@ export interface InboxEventRow {
   processedAt?: string;
 }
 
+export function countInboxEvents(db: DatabaseSync, status = 'pending'): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS count FROM inbox_event WHERE (? = 'all' OR status = ?)")
+    .get(status, status) as { count: number } | undefined;
+  return Number(row?.count ?? 0);
+}
+
 export function listInboxEvents(
   db: DatabaseSync,
   options: { status?: string; limit?: number } = {},
