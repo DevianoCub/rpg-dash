@@ -20,6 +20,7 @@ import {
 } from './db/store.ts';
 import { buildAppState } from './server/state.ts';
 import { buildSeasonReview } from './server/review.ts';
+import { buildInsights, buildWeeklyReport } from './server/reports.ts';
 import { buildUsageReport } from './server/usage.ts';
 import { replayInboxEvent } from './server/ingest.ts';
 import { createApiToken, listApiTokens, revokeApiToken } from './server/tokens.ts';
@@ -52,6 +53,10 @@ async function run(): Promise<void> {
       return logActivity();
     case 'review':
       return printReview();
+    case 'weekly':
+      return printWeekly();
+    case 'insights':
+      return printInsights();
     case 'tree':
       return runTree();
     case 'usage':
@@ -167,6 +172,99 @@ function printReview(): void {
   for (const tree of review.trees) {
     const name = tree.name.split(' — ')[0] ?? tree.name;
     console.log(`  ${name.padEnd(20)} ${tree.rank.label.padEnd(4)} ${Math.round(tree.progress * 100)}% (${tree.mastered}/${tree.total})`);
+  }
+  console.log('');
+}
+
+function printWeekly(): void {
+  const report = buildWeeklyReport(db, {
+    ...(flag('day') ? { day: flag('day')! } : {}),
+  });
+
+  if (hasFlag('json')) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  console.log('');
+  console.log(`WEEK · ${report.label}${report.isCurrent ? '  (this week)' : ''}`);
+  console.log(
+    `  ${round(report.totals.xp)} XP · ${report.totals.sessions} sessions · ` +
+      `${report.totals.activeDays}/${report.elapsedDays || 7} active days · ${formatMinutes(report.totals.minutes)}`,
+  );
+  console.log(
+    `  vs last week: ${signed(report.delta.xp)} XP · ${signed(report.delta.sessions)} sessions · ` +
+      `${signed(report.delta.activeDays)} active days`,
+  );
+  if (report.hasUsage) {
+    console.log(`  screen time: ${formatMinutes(report.totals.screenMinutes)} (${signedMinutes(report.delta.screenMinutes)})`);
+  }
+
+  console.log('');
+  console.log('DAILY');
+  for (const day of report.daily) {
+    if (day.future) continue;
+    console.log(
+      `  ${day.label}  ${round(day.xp).toString().padStart(6)} XP · ${formatMinutes(day.minutes).padStart(6)} · ${day.sessions} sessions`,
+    );
+  }
+
+  console.log('');
+  console.log('DOMAINS');
+  if (report.domains.length === 0) console.log('  nothing logged this week');
+  for (const domain of report.domains) {
+    console.log(
+      `  ${domain.name.padEnd(18)} ${round(domain.xp).toString().padStart(6)} XP · ${formatMinutes(domain.minutes)}` +
+        ` · prev ${round(domain.previousXp)} XP`,
+    );
+  }
+  console.log('');
+}
+
+function printInsights(): void {
+  const insights = buildInsights(db, {
+    days: numberFlag('days') ?? 28,
+    ...(flag('day') ? { day: flag('day')! } : {}),
+  });
+
+  if (hasFlag('json')) {
+    console.log(JSON.stringify(insights, null, 2));
+    return;
+  }
+
+  console.log('');
+  console.log(`PATTERNS · ${insights.fromDay} → ${insights.toDay}`);
+  console.log(`  ${formatMinutes(insights.activeMinutes)} tracked · ${formatMinutes(insights.screenMinutes)} screen`);
+
+  console.log('');
+  console.log('ASSOCIATIONS');
+  for (const correlation of insights.correlations) {
+    if (!correlation.available) {
+      console.log(`  ${correlation.label.padEnd(24)} ${correlation.detail}`);
+      continue;
+    }
+    console.log(
+      `  ${correlation.label.padEnd(24)} r=${correlation.r?.toFixed(2)} (${correlation.n} days, ${correlation.strength})`,
+    );
+    console.log(`    ${correlation.detail}`);
+  }
+
+  console.log('');
+  console.log('WEEKDAYS (avg XP)');
+  for (const day of insights.weekdays) {
+    console.log(`  ${day.label.padEnd(10)} ${round(day.avgXp).toString().padStart(6)} XP · ${day.activeDays}/${day.occurrences} active`);
+  }
+
+  console.log('');
+  console.log('TIME OF DAY');
+  for (const bucket of insights.timeOfDay) {
+    console.log(`  ${bucket.label.padEnd(16)} ${Math.round(bucket.share * 100)}% · ${bucket.sessions} sessions`);
+  }
+
+  if (insights.observations.length > 0) {
+    console.log('');
+    console.log('NOTES');
+    for (const observation of insights.observations) console.log(`  ${observation}`);
   }
   console.log('');
 }
@@ -380,6 +478,8 @@ Life RPG CLI  ·  db: ${dbPath}
   today [--day YYYY-MM-DD]          character, quests, suggestions, unlocks
   log --domain <id> [--minutes 60]  log a session (also --intensity, --note, --node, --at)
   review [seasonId]                 season review
+  weekly [--day YYYY-MM-DD]         week report with last-week comparison
+  insights [--days 28]              correlations, weekdays and time of day
   tree list | tree show <id>        trees and node progress
   usage [--days 28] [--json]        screen time and top apps
   import <source> [--days N]        wakatime, github, htb, activitywatch
@@ -455,6 +555,16 @@ function numberFlag(key: string): number | undefined {
 
 function round(value: number): number {
   return Math.round(value);
+}
+
+function signed(value: number): string {
+  const rounded = Math.round(value);
+  return rounded > 0 ? `+${rounded}` : String(rounded);
+}
+
+function signedMinutes(value: number): string {
+  if (Math.round(value) === 0) return 'no change';
+  return `${value > 0 ? '+' : '−'}${formatMinutes(Math.abs(value))}`;
 }
 
 function formatMinutes(minutes: number): string {

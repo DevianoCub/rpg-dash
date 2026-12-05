@@ -35,6 +35,14 @@ export function dayRange(start: string, end: string): string[] {
   return days;
 }
 
+/** Monday-based week start for a day key. */
+export function startOfWeek(day: string): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) throw new Error(`Invalid day key: ${day}`);
+  const offset = (date.getUTCDay() + 6) % 7;
+  return addDays(day, -offset);
+}
+
 /** ISO timestamp with the local offset, e.g. 2026-11-30T19:30:00+05:00 */
 export function localIso(now = new Date()): string {
   const offsetMinutes = -now.getTimezoneOffset();

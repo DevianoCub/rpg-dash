@@ -8,9 +8,11 @@ import type {
   ImportSourceView,
   InboxEventView,
   InboxStatus,
+  InsightsView,
   LogActivityInput,
   SeasonReview,
   TreeNodePatch,
+  WeeklyReport,
 } from '../shared/api.ts';
 import type { EvidenceKind, NodeKind, NodeUnit, SkillNode, SkillTree } from '../core/types.ts';
 
@@ -159,6 +161,16 @@ export const api = {
   },
   review(seasonId?: string): Promise<SeasonReview> {
     return request<SeasonReview>(`/api/review${seasonId ? `?season=${encodeURIComponent(seasonId)}` : ''}`);
+  },
+  weekly(day?: string): Promise<WeeklyReport> {
+    return request<WeeklyReport>(`/api/weekly${day ? `?day=${encodeURIComponent(day)}` : ''}`);
+  },
+  insights(options: { days?: number; day?: string } = {}): Promise<InsightsView> {
+    const params = new URLSearchParams();
+    if (options.days !== undefined) params.set('days', String(options.days));
+    if (options.day) params.set('day', options.day);
+    const query = params.toString();
+    return request<InsightsView>(`/api/insights${query ? `?${query}` : ''}`);
   },
   saveReviewNote(seasonId: string, note: string): Promise<{ saved: boolean; note: string }> {
     return request<{ saved: boolean; note: string }>('/api/review/note', {

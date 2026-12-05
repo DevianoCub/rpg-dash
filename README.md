@@ -10,14 +10,16 @@ tracked passively and never punished.
 
 ## Status
 
-Phase D is complete, plus the polish pass: a **Data** tab (imports, inbox, backup, API
+Phase E is complete: the **Review** page now carries a Monday–Sunday week report with a
+same-point-last-week comparison and a **Patterns** block (correlations, weekday rhythm and
+time of day). It builds on the D+ polish pass — a **Data** tab (imports, inbox, backup, API
 tokens) and password-protected LAN access that lets a second laptop use the same hub
 through a normal browser. Everything still runs against one local SQLite database.
 
 ```
 npm install
 npm run dev       # hub on :3000 + UI on :5173
-npm test          # 100 tests
+npm test          # 105 tests
 npm run typecheck
 npm run build     # production bundle in dist/
 npm start         # one process: API + static UI on :3000
@@ -81,7 +83,7 @@ depend on it.
 | Importers | `src/importers/wakatime.ts`, `github.ts`, `htb.ts` | Idempotent programming, open-source and cyber activities from real accounts |
 | Suggestions | `src/data/suggestions.ts`, `src/server/suggestions.ts` | Curated projects + available nodes, with reasons, diversity caps and screen-time awareness |
 | Ingestion v1 | `src/server/ingest.ts`, `src/server/app.ts` | Batch `POST /api/v1/events`, idempotency by event id, token auth, inbox list/replay |
-| CLI | `src/cli.ts` | `log`, `today`, `review`, `tree`, `usage`, `import`, `token`, `inbox`, `export` |
+| CLI | `src/cli.ts` | `log`, `today`, `review`, `weekly`, `insights`, `tree`, `usage`, `import`, `token`, `inbox`, `export` |
 
 ## What the D+ polish contains
 
@@ -94,6 +96,28 @@ depend on it.
 | Backup | `src/web/pages/Data.tsx` | Download the full JSON export |
 | Tokens UI | `src/web/pages/Data.tsx` | Create a token once, list, revoke |
 | Login | `src/web/pages/Login.tsx`, `src/web/App.tsx` | Password gate, 401 bootstrap and logout |
+
+## What Phase E contains
+
+| Area | File | What it does |
+|---|---|---|
+| Week report | `src/server/reports.ts` | Monday–Sunday totals, same-point-last-week comparison, daily chart, domain split, focus/balance/consistency |
+| Patterns | `src/server/reports.ts` | Pearson correlations, average XP by weekday, session start time buckets, plain-language observations |
+| API | `src/server/app.ts` | `GET /api/weekly?day=` and `GET /api/insights?days=&day=` with range validation |
+| Review UI | `src/web/pages/Review.tsx`, `WeekReport.tsx`, `Patterns.tsx` | Week navigation, deltas, daily bars and association cards inside the existing Review page |
+| CLI | `src/cli.ts` | `weekly [--day]` and `insights [--days]`, both with `--json` |
+
+The week starts on **Monday** and ends on **Sunday**. A partial current week is compared
+with the **same elapsed days of the previous week**, so Monday morning is not compared with
+a full seven-day week. Past weeks are compared with the full previous week.
+
+**Correlations are descriptive, not causal.** They use Pearson's *r* over daily series and
+are only shown after at least **10 days** with data; when there is not enough history or no
+variance, the card explains why instead of showing a number. Phase E tracks four pairs:
+screen time vs XP, distraction (social/video/games) vs XP, screen time vs training minutes,
+and input vs output minutes. A weak association is `|r| ≥ 0.2`, moderate `≥ 0.35`, strong
+`≥ 0.6`. Weekday and time-of-day patterns come from session timestamps; ActivityWatch is
+optional, and the UI says so when screen data is missing.
 
 ### LAN access
 
@@ -221,6 +245,8 @@ does not duplicate activities.
 | `DELETE` | `/api/trees/:treeId/nodes/:nodeId/override` | Reset a node to the shipped defaults |
 | `GET` | `/api/review?season=s1` | Season review aggregates and the stored reflection note |
 | `PUT` | `/api/review/note` | Save the season reflection note |
+| `GET` | `/api/weekly?day=YYYY-MM-DD` | Monday–Sunday report with last-week comparison and domain split |
+| `GET` | `/api/insights?days=28&day=` | Correlations, weekday rhythm and time-of-day patterns (`days` 7–180) |
 | `GET` | `/api/export` | Download activities, quests and settings as JSON |
 | `GET` | `/api/import/sources` | List importers and whether their env vars are configured |
 | `POST` | `/api/import/:source` | Run one importer (`wakatime`, `github`, `htb`, `activitywatch`) |
@@ -361,5 +387,5 @@ history silently.
 | C ✅ | More trees (cyber, programming, reading), season review, node editing + JSON import/export |
 | D ✅ | Importers, screen-time report, suggestions, custom trees, deep ranks, CLI, v1 batch ingestion + tokens + inbox |
 | D+ ✅ | Data tab (imports, inbox, backup, tokens), password-protected LAN access, login screen |
-| E | Analytics and correlations, weekly report |
+| E ✅ | Analytics and correlations, weekly report |
 | F | Telegram bot, background sync, phone ingestion |

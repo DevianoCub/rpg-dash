@@ -4,7 +4,13 @@ import { createApp } from '../src/server/app.ts';
 import { assertCanBind, isLoopbackHost, resolveAuthConfig } from '../src/server/auth.ts';
 import { insertInboxEvent, openStore } from '../src/db/store.ts';
 import { createApiToken } from '../src/server/tokens.ts';
+import { todayKey } from '../src/core/time.ts';
 import type { AppState, SeasonReview } from '../src/shared/api.ts';
+
+/** Events are dated today so the day-scoped state assertions never depend on the calendar. */
+function todayAt(time: string): string {
+  return `${todayKey()}T${time}:00+00:00`;
+}
 
 function freshApp() {
   const db = openStore(':memory:');
@@ -458,7 +464,7 @@ test('v1 ingestion accepts batches and is idempotent by event id', async () => {
           type: 'activity',
           domain: 'mma',
           duration_min: 45,
-          occurred_at: '2026-12-01T10:00:00+00:00',
+          occurred_at: todayAt('10:00'),
           source: 'cli',
         },
         {
@@ -466,7 +472,7 @@ test('v1 ingestion accepts batches and is idempotent by event id', async () => {
           type: 'activity',
           domain: 'cyber',
           duration_min: 30,
-          occurred_at: '2026-12-01T11:00:00+00:00',
+          occurred_at: todayAt('11:00'),
           source: 'cli',
         },
         { id: 'evt-3', type: 'sleep', source: 'health', hours: 7 },
@@ -552,7 +558,7 @@ test('inbox events can be listed, resolved and replayed', async () => {
         type: 'activity',
         domain: 'mma',
         duration_min: 40,
-        occurred_at: '2026-12-01T09:00:00+00:00',
+        occurred_at: todayAt('09:00'),
         id: 'parked-1',
       },
     });
@@ -753,6 +759,39 @@ test('login throttles repeated wrong passwords', async () => {
 
     const blocked = await post(app, '/api/auth/login', { password: 'hunter2' });
     assert.equal(blocked.status, 429);
+  } finally {
+    db.close();
+  }
+});
+
+test('weekly and insight reports are exposed and validated', async () => {
+  const { db, app } = freshApp();
+  try {
+    const weekly = await app.request('/api/weekly?day=2026-12-02');
+    assert.equal(weekly.status, 200);
+    const weeklyBody = (await weekly.json()) as { weekStart: string; daily: unknown[] };
+    assert.equal(weeklyBody.weekStart, '2026-11-30');
+    assert.equal(weeklyBody.daily.length, 7);
+
+    const badWeeklyDay = await app.request('/api/weekly?day=nope');
+    assert.equal(badWeeklyDay.status, 400);
+
+    const insights = await app.request('/api/insights?days=28&day=2026-12-02');
+    assert.equal(insights.status, 200);
+    const insightsBody = (await insights.json()) as {
+      weekdays: unknown[];
+      timeOfDay: unknown[];
+      correlations: unknown[];
+    };
+    assert.equal(insightsBody.weekdays.length, 7);
+    assert.equal(insightsBody.timeOfDay.length, 4);
+    assert.equal(insightsBody.correlations.length, 4);
+
+    const badDays = await app.request('/api/insights?days=2');
+    assert.equal(badDays.status, 400);
+
+    const badInsightDay = await app.request('/api/insights?day=nope');
+    assert.equal(badInsightDay.status, 400);
   } finally {
     db.close();
   }

@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { SeasonReview } from '../../shared/api.ts';
+import type { InsightsView, SeasonReview, WeeklyReport } from '../../shared/api.ts';
 import type { Season } from '../../core/types.ts';
 import { api } from '../api.ts';
+import { WeekReport } from '../components/WeekReport.tsx';
+import { Patterns } from '../components/Patterns.tsx';
 import { formatDay, formatMinutes, formatXp } from '../format.ts';
 
 export function Review({ season }: { season: Season }) {
   const [review, setReview] = useState<SeasonReview | null>(null);
+  const [weekly, setWeekly] = useState<WeeklyReport | null>(null);
+  const [insights, setInsights] = useState<InsightsView | null>(null);
+  const [weekBusy, setWeekBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [savedNote, setSavedNote] = useState('');
@@ -27,6 +32,37 @@ export function Review({ season }: { season: Season }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [week, patterns] = await Promise.all([api.weekly(), api.insights()]);
+        if (cancelled) return;
+        setWeekly(week);
+        setInsights(patterns);
+      } catch (cause) {
+        if (!cancelled) {
+          setError(cause instanceof Error ? cause.message : 'Could not load patterns');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showWeek = useCallback(async (day?: string) => {
+    setWeekBusy(true);
+    try {
+      setWeekly(await api.weekly(day));
+      setError(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load the week');
+    } finally {
+      setWeekBusy(false);
+    }
+  }, []);
 
   async function saveNote() {
     setSaving(true);
@@ -95,9 +131,20 @@ export function Review({ season }: { season: Season }) {
         </div>
       </section>
 
+      <WeekReport
+        report={weekly}
+        busy={weekBusy}
+        onShift={(offset) => {
+          if (weekly) void showWeek(shiftDay(weekly.weekStart, offset));
+        }}
+        onToday={() => void showWeek()}
+      />
+
+      <Patterns insights={insights} />
+
       <section className="panel wide">
         <header className="panel-head">
-          <h2>Weekly XP</h2>
+          <h2>Season by week</h2>
           <span>{review.weeks.length} weeks</span>
         </header>
         {review.weeks.length === 0 ? (
@@ -226,4 +273,10 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
       <small>{sub}</small>
     </div>
   );
+}
+
+function shiftDay(day: string, offset: number): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
 }

@@ -11,7 +11,7 @@ import { buildWorldState } from '../core/world.ts';
 import { consistency } from '../core/analytics.ts';
 import { treeRank } from '../core/rank.ts';
 import { daysBetween } from '../core/quests.ts';
-import { addDays, dayRange, todayKey } from '../core/time.ts';
+import { addDays, dayRange, startOfWeek, todayKey } from '../core/time.ts';
 import { getSetting, listActivities, listAllQuestCompletions } from '../db/store.ts';
 import { loadEffectiveTrees } from './trees.ts';
 
@@ -242,12 +242,6 @@ function longestStreak(days: readonly string[], activeDays: ReadonlySet<string>)
     }
   }
   return best;
-}
-
-function startOfWeek(day: string): string {
-  const date = new Date(`${day}T00:00:00Z`);
-  const offset = (date.getUTCDay() + 6) % 7;
-  return addDays(day, -offset);
 }
 
 function weekLabel(weekStart: string): string {

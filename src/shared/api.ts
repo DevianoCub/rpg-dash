@@ -104,6 +104,119 @@ export interface AnalyticsView {
   windowDays: number;
 }
 
+export interface WeekTotalsView {
+  xp: number;
+  gold: number;
+  minutes: number;
+  sessions: number;
+  activeDays: number;
+  quests: number;
+  questDays: number;
+  screenMinutes: number;
+  distractionMinutes: number;
+}
+
+export interface WeekDeltaView {
+  xp: number;
+  minutes: number;
+  sessions: number;
+  activeDays: number;
+  quests: number;
+  screenMinutes: number;
+}
+
+export interface WeeklyDayView {
+  day: string;
+  label: string;
+  xp: number;
+  minutes: number;
+  sessions: number;
+  quests: number;
+  future: boolean;
+  today: boolean;
+}
+
+export interface WeeklyDomainView {
+  domainId: string;
+  name: string;
+  color: string;
+  xp: number;
+  minutes: number;
+  sessions: number;
+  previousXp: number;
+  share: number;
+}
+
+export interface WeeklyReport {
+  day: string;
+  today: string;
+  weekStart: string;
+  weekEnd: string;
+  label: string;
+  isCurrent: boolean;
+  elapsedDays: number;
+  totals: WeekTotalsView;
+  previous: WeekTotalsView;
+  delta: WeekDeltaView;
+  domains: WeeklyDomainView[];
+  daily: WeeklyDayView[];
+  bestDay: { day: string; label: string; xp: number; minutes: number } | null;
+  focusRatio: number;
+  balance: number;
+  consistency: number;
+  hasData: boolean;
+  hasUsage: boolean;
+}
+
+export type CorrelationStrength = 'none' | 'weak' | 'moderate' | 'strong';
+export type CorrelationDirection = 'positive' | 'negative' | 'none';
+
+export interface CorrelationView {
+  id: string;
+  label: string;
+  detail: string;
+  r: number | null;
+  n: number;
+  strength: CorrelationStrength;
+  direction: CorrelationDirection;
+  available: boolean;
+}
+
+export interface WeekdayPatternView {
+  day: string;
+  label: string;
+  occurrences: number;
+  activeDays: number;
+  sessions: number;
+  avgXp: number;
+  avgMinutes: number;
+}
+
+export interface TimeOfDayView {
+  id: 'morning' | 'afternoon' | 'evening' | 'night';
+  label: string;
+  sessions: number;
+  minutes: number;
+  share: number;
+}
+
+export interface InsightsView {
+  fromDay: string;
+  toDay: string;
+  windowDays: number;
+  hasUsage: boolean;
+  correlations: CorrelationView[];
+  weekdays: WeekdayPatternView[];
+  timeOfDay: TimeOfDayView[];
+  observations: string[];
+  inputMinutes: number;
+  outputMinutes: number;
+  inputOutput: number | null;
+  screenMinutes: number;
+  distractionMinutes: number;
+  activeMinutes: number;
+}
+
 export interface CharacterView {
   totalXp: number;
   totalGold: number;

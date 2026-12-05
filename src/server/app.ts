@@ -34,6 +34,7 @@ import { ingestBatch, ingestEvent, replayInboxEvent } from './ingest.ts';
 import { createApiToken, hasActiveTokens, listApiTokens, revokeApiToken, verifyApiToken } from './tokens.ts';
 import { buildAppState } from './state.ts';
 import { buildSeasonReview } from './review.ts';
+import { buildInsights, buildWeeklyReport } from './reports.ts';
 import { buildUsageReport } from './usage.ts';
 import { exportTree, importTree, resetNodeOverride, updateNodeOverride } from './trees.ts';
 import {
@@ -485,6 +486,33 @@ export function createApp(db: DatabaseSync, authOverrides: AuthOverrides = {}): 
     } catch (error) {
       return c.json({ error: error instanceof Error ? error.message : 'Unknown season' }, 404);
     }
+  });
+
+  app.get('/api/weekly', (c) => {
+    const day = c.req.query('day');
+    if (day && !isDayKey(day)) return c.json({ error: 'day must be YYYY-MM-DD' }, 400);
+    return c.json(buildWeeklyReport(db, day ? { day } : {}));
+  });
+
+  app.get('/api/insights', (c) => {
+    const day = c.req.query('day');
+    if (day && !isDayKey(day)) return c.json({ error: 'day must be YYYY-MM-DD' }, 400);
+
+    const rawDays = c.req.query('days');
+    let days: number | undefined;
+    if (rawDays !== undefined) {
+      days = Number(rawDays);
+      if (!Number.isInteger(days) || days < 7 || days > 180) {
+        return c.json({ error: 'days must be an integer between 7 and 180' }, 400);
+      }
+    }
+
+    return c.json(
+      buildInsights(db, {
+        ...(day ? { day } : {}),
+        ...(days !== undefined ? { days } : {}),
+      }),
+    );
   });
 
   app.put('/api/review/note', async (c) => {
