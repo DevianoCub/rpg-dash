@@ -118,7 +118,12 @@ or an API response.
 | `RPG_AUTH_SECRET` | derived from password | Optional explicit signing secret for session cookies. |
 
 - The hub refuses to start on `0.0.0.0`, `192.168.x.x` or any other non-loopback host
-  unless `RPG_PASSWORD` is set, so a LAN hub cannot be open by accident.
+  unless `RPG_PASSWORD` is set, so a LAN hub cannot be opened by accident.
+- Use the URL printed at startup: DHCP can change the laptop's LAN address between
+  sessions, so an old bookmark or a hardcoded IP may point at another device.
+- Allow the hub port through the host firewall. On NixOS add
+  `networking.firewall.allowedTCPPorts = [ 3000 ];` to `configuration.nix` and run
+  `sudo nixos-rebuild switch`. Without that, SSH may work while `:3000` stays closed.
 - Login attempts are throttled to 8 tries per 10 minutes per client.
 - Plain LAN HTTP is not a secure context, so the service worker / PWA install only works
   on the host through `localhost`. The second laptop uses the same UI in a normal browser

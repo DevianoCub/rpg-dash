@@ -27,6 +27,9 @@ const server = serve({ fetch: app.fetch, port, hostname }, (info) => {
   }
   console.log(`  database      →  ${dbPath}`);
   console.log(`  auth          →  ${auth.password ? 'password required' : 'open (loopback only)'}`);
+  if (!isLoopbackHost(hostname)) {
+    console.log(`  firewall      →  allow tcp ${info.port} if another device cannot connect`);
+  }
   console.log('');
 });
 
